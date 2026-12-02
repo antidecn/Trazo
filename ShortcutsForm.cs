@@ -26,10 +26,15 @@ namespace Trazo {
         private readonly Section[][] columns;
         private readonly Font textFont;
         private readonly Font titleFont;
-        private readonly Font keyFont;
+        private readonly KeyCaps keys;
         private readonly Font headerFont;
 
-        public ShortcutsForm(Keys captureHotkey, Icon icon) {
+        // Buscador: filtra las filas por su descripción, sus teclas o su sección (sin distinguir mayúsculas ni tildes)
+        private readonly TextBox searchBox;
+        private Rectangle searchFrame;
+        private string[] query = Array.Empty<string>();
+
+        public ShortcutsForm(Keys captureHotkey) {
             string capture = HotkeyText.Format(captureHotkey).Replace(" + ", "+");
             columns = new[] {
                 new[] {
@@ -38,7 +43,7 @@ namespace Trazo {
                         new Row("Elegir el monitor entero", "Clic sin arrastrar"),
                         new Row("Leer el texto de una zona y copiarlo", "Arrastrar con clic derecho"),
                         new Row("Copiar el color bajo el cursor (antes de elegir zona)", "Ctrl+C"),
-                        new Row("Cerrar sin guardar", "Esc|Clic derecho"),
+                        new Row("Cerrar sin guardar", "Esc"),
                     }),
                     new Section("Herramientas", new[] {
                         new Row("Rectángulo", "R"),
@@ -46,6 +51,7 @@ namespace Trazo {
                         new Row("Flecha", "A"),
                         new Row("Pintar flecha (otra vez: recto o redondeado)", "F"),
                         new Row("Línea", "L"),
+                        new Row("Subrayador (otra vez: siguiente color)", "H"),
                         new Row("Texto", "T"),
                         new Row("Pixelar", "P"),
                         new Row("Cuentagotas", "I"),
@@ -61,7 +67,7 @@ namespace Trazo {
                         new Row("Cambiar su tamaño (borde derecho o inferior)", "Mayús+Flechas"),
                         new Row("Grosor, o tamaño del texto", "Ctrl+Rueda"),
                         new Row("Recto, cuadrado o círculo al dibujar", "Mayús"),
-                        new Row("Mostrar u ocultar reglas y guías", "Ctrl+R"),
+                        new Row("Activar o desactivar las guías", "Ctrl+R"),
                         new Row("Mover sin ajustarse a las guías", "Alt"),
                         new Row("Seleccionar un elemento para moverlo", "Doble clic"),
                     }),
@@ -73,19 +79,56 @@ namespace Trazo {
             };
 
             Text = "Atajos de teclado de Trazo";
-            Icon = icon;
             ShowInTaskbar = true;
             KeyPreview = true;
             AutoScaleMode = AutoScaleMode.None;
             SetStyle(ControlStyles.UserPaint | ControlStyles.AllPaintingInWmPaint | ControlStyles.OptimizedDoubleBuffer | ControlStyles.ResizeRedraw, true);
 
             float s = DeviceDpi / 96f;
-            textFont = NewFont("Segoe UI", 9.5f * 96f / 72f * s, GraphicsUnit.Pixel);
-            titleFont = NewFont("Segoe UI Semibold", 10f * 96f / 72f * s, GraphicsUnit.Pixel);
-            keyFont = NewFont("Segoe UI", 8.5f * 96f / 72f * s, GraphicsUnit.Pixel);
-            headerFont = NewFont("Segoe UI Semibold", 14f * 96f / 72f * s, GraphicsUnit.Pixel);
+            textFont = Keep(UiFont.Text(9.5f * 96f / 72f * s, GraphicsUnit.Pixel));
+            titleFont = Keep(UiFont.Title(10f * 96f / 72f * s, GraphicsUnit.Pixel));
+            keys = new KeyCaps(Keep(UiFont.Text(8.5f * 96f / 72f * s, GraphicsUnit.Pixel)), s);
+            headerFont = Keep(UiFont.Title(14f * 96f / 72f * s, GraphicsUnit.Pixel));
 
+            searchBox = new TextBox {
+                BorderStyle = BorderStyle.None,
+                BackColor = SettingsForm.Surface,
+                ForeColor = SettingsForm.TextColor,
+                Font = textFont,
+            };
+            searchBox.HandleCreated += (_, _) =>
+                NativeMethods.SendMessage(searchBox.Handle, NativeMethods.EM_SETCUEBANNER, (IntPtr)1, "Buscar un atajo, por ejemplo «deshacer»");
+            searchBox.TextChanged += (_, _) => {
+                query = Normalize(searchBox.Text).Split(new[] { ' ' }, StringSplitOptions.RemoveEmptyEntries);
+                Invalidate();
+            };
+            searchBox.GotFocus += (_, _) => Invalidate(searchFrame);
+            searchBox.LostFocus += (_, _) => Invalidate(searchFrame);
+            Controls.Add(searchBox);
+
+            // El tamaño es el de todos los atajos: al buscar, la ventana no cambia de tamaño
             ClientSize = LayoutContent(null);
+            int boxHeight = searchBox.PreferredHeight;
+            searchBox.SetBounds(searchFrame.X + Px(10), searchFrame.Y + (searchFrame.Height - boxHeight) / 2, searchFrame.Width - Px(20), boxHeight);
+        }
+
+        protected override void OnShown(EventArgs e) {
+            base.OnShown(e);
+            // Se puede escribir directamente lo que se busca
+            searchBox.Focus();
+        }
+
+        private static string Normalize(string text) {
+            string decomposed = text.Normalize(System.Text.NormalizationForm.FormD);
+            var plain = decomposed.Where(c => System.Globalization.CharUnicodeInfo.GetUnicodeCategory(c) != System.Globalization.UnicodeCategory.NonSpacingMark);
+            return new string(plain.ToArray()).ToLowerInvariant();
+        }
+
+        /// <summary>Si la fila coincide con todas las palabras buscadas (en su descripción, sus teclas o su sección).</summary>
+        private bool Matches(Section section, Row row) {
+            if (query.Length == 0) return true;
+            string searchable = Normalize($"{section.Title} {row.Text} {row.Keys.Replace('+', ' ').Replace('|', ' ')}");
+            return query.All(searchable.Contains);
         }
 
         private float UiScale => DeviceDpi / 96f;
@@ -93,7 +136,9 @@ namespace Trazo {
 
         protected override bool ProcessCmdKey(ref Message msg, Keys keyData) {
             if (keyData == Keys.Escape) {
-                Close();
+                // Primero se borra la búsqueda; con el buscador vacío, se cierra
+                if (searchBox.TextLength > 0) searchBox.Clear();
+                else Close();
                 return true;
             }
             return base.ProcessCmdKey(ref msg, keyData);
@@ -104,37 +149,65 @@ namespace Trazo {
             LayoutContent(e.Graphics);
         }
 
-        /// <summary>Coloca (y si hay <paramref name="g"/>, dibuja) todo el contenido; devuelve el tamaño que ocupa.</summary>
+        /// <summary>
+        /// Coloca (y si hay <paramref name="g"/>, dibuja) el contenido con los atajos que coinciden con la búsqueda;
+        /// devuelve el tamaño que ocupa.
+        /// </summary>
         private Size LayoutContent(Graphics? g) {
             int pad = Px(24), columnGap = Px(36), rowHeight = Px(30), descGap = Px(16);
             int y0 = pad;
+
+            // Ancho de cada columna con todos los atajos (no cambia al buscar): la descripción más larga más las teclas más anchas
+            int[] widths = columns.Select(column => {
+                int descWidth = column.SelectMany(c => c.Rows).Max(r => TextRenderer.MeasureText(r.Text, textFont).Width);
+                return descWidth + descGap + column.SelectMany(c => c.Rows).Max(r => keys.Width(r.Keys));
+            }).ToArray();
+            string hint = "Funcionan en la captura después de elegir la zona, salvo los indicados.";
+            int contentWidth = Math.Max(widths.Sum() + columnGap * (widths.Length - 1), TextRenderer.MeasureText(hint, textFont).Width);
 
             if (g != null) {
                 g.SmoothingMode = SmoothingMode.AntiAlias;
                 TextRenderer.DrawText(g, "Atajos de teclado", headerFont, new Point(pad - Px(2), y0), SettingsForm.TextColor, TextFormatFlags.NoPadding);
             }
-            y0 += TextRenderer.MeasureText("Atajos de teclado", headerFont).Height + Px(10);
-            string hint = "Funcionan en la captura después de elegir la zona, salvo los indicados.";
+            y0 += TextRenderer.MeasureText("Atajos de teclado", headerFont).Height + Px(14);
+
+            // Buscador, del ancho de todo el contenido (el cuadro de texto va encima del marco)
+            searchFrame = new Rectangle(pad, y0, contentWidth, Px(34));
+            if (g != null) {
+                using GraphicsPath frame = Ui.RoundedRect(new Rectangle(searchFrame.X, searchFrame.Y, searchFrame.Width - 1, searchFrame.Height - 1), Px(6));
+                using var back = new SolidBrush(SettingsForm.Surface);
+                g.FillPath(back, frame);
+                using var edge = new Pen(searchBox.Focused ? SettingsForm.AccentLine : SettingsForm.Edge);
+                g.DrawPath(edge, frame);
+            }
+            y0 = searchFrame.Bottom + Px(14);
+
             if (g != null) TextRenderer.DrawText(g, hint, textFont, new Point(pad, y0), SettingsForm.SubText, TextFormatFlags.NoPadding);
             y0 += TextRenderer.MeasureText(hint, textFont).Height + Px(18);
 
-            int x = pad, bottom = y0, right = pad + TextRenderer.MeasureText(hint, textFont).Width;
-            foreach (Section[] column in columns) {
-                // Ancho de la columna: la descripción más larga más las teclas más anchas
-                int descWidth = column.SelectMany(c => c.Rows).Max(r => TextRenderer.MeasureText(r.Text, textFont).Width);
-                int keysWidth = column.SelectMany(c => c.Rows).Max(r => KeysWidth(r.Keys));
-                int width = descWidth + descGap + keysWidth;
+            // Al buscar, los resultados van todos seguidos en una sola columna, desde la izquierda
+            Section[][] shown = query.Length == 0 ? columns : new[] { columns.SelectMany(column => column).ToArray() };
+
+            int x = pad, bottom = y0;
+            bool anyShown = false;
+            for (int c = 0; c < shown.Length; c++) {
+                int width = query.Length == 0 ? widths[c] : widths.Max();
+                // El hueco de las teclas, el de las más anchas de lo que se muestra en esta columna
+                int descWidth = width - descGap - shown[c].SelectMany(s => s.Rows).Max(r => keys.Width(r.Keys));
                 int y = y0;
 
-                foreach (Section section in column) {
+                foreach (Section section in shown[c]) {
+                    Row[] rows = section.Rows.Where(r => Matches(section, r)).ToArray();
+                    if (rows.Length == 0) continue;
+                    anyShown = true;
                     if (g != null) TextRenderer.DrawText(g, section.Title.ToUpperInvariant(), titleFont, new Point(x, y), SettingsForm.SubText, TextFormatFlags.NoPadding);
                     y += TextRenderer.MeasureText(section.Title, titleFont).Height + Px(6);
 
-                    foreach (Row row in section.Rows) {
+                    foreach (Row row in rows) {
                         if (g != null) {
                             var desc = new Rectangle(x, y, descWidth, rowHeight);
                             TextRenderer.DrawText(g, row.Text, textFont, desc, SettingsForm.TextColor, TextFormatFlags.Left | TextFormatFlags.VerticalCenter | TextFormatFlags.NoPadding);
-                            DrawKeys(g, row.Keys, x + width - KeysWidth(row.Keys), y, rowHeight);
+                            keys.Draw(g, row.Keys, x + width - keys.Width(row.Keys), y + (rowHeight - keys.Height) / 2);
                             // Línea fina entre filas
                             using var line = new Pen(Color.FromArgb(40, 255, 255, 255));
                             g.DrawLine(line, x, y + rowHeight, x + width, y + rowHeight);
@@ -145,72 +218,11 @@ namespace Trazo {
                 }
                 bottom = Math.Max(bottom, y);
                 x += width + columnGap;
-                right = Math.Max(right, x - columnGap);
             }
-            return new Size(right + pad, bottom - Px(18) + pad);
-        }
-
-        private int KeyHeight => Px(22);
-        private int KeyPad => Px(7);
-        private int KeyGap => Px(4);
-
-        /// <summary>Partes de las teclas: cada alternativa es una lista de teclas.</summary>
-        private static IEnumerable<string[]> Alternatives(string keys) => keys.Split('|').Select(a => a.Split('+'));
-
-        private int KeyWidth(string key) => Math.Max(KeyHeight, Measure(key) + KeyPad * 2);
-
-        private int SeparatorWidth(string text) => Measure(text);
-
-        private int Measure(string text) => TextRenderer.MeasureText(text, keyFont, Size.Empty, TextFormatFlags.NoPadding).Width;
-
-        private int KeysWidth(string keys) {
-            int w = 0;
-            bool firstAlt = true;
-            foreach (string[] alt in Alternatives(keys)) {
-                if (!firstAlt) w += SeparatorWidth("o") + KeyGap * 2;
-                firstAlt = false;
-                for (int i = 0; i < alt.Length; i++) {
-                    if (i > 0) w += SeparatorWidth("+") + KeyGap * 2;
-                    w += KeyWidth(alt[i]);
-                }
+            if (!anyShown && g != null) {
+                TextRenderer.DrawText(g, $"Ningún atajo coincide con «{searchBox.Text.Trim()}».", textFont, new Point(pad, y0), SettingsForm.SubText, TextFormatFlags.NoPadding);
             }
-            return w;
-        }
-
-        private void DrawKeys(Graphics g, string keys, int x, int rowY, int rowHeight) {
-            int y = rowY + (rowHeight - KeyHeight) / 2;
-            bool firstAlt = true;
-            foreach (string[] alt in Alternatives(keys)) {
-                if (!firstAlt) x = DrawSeparator(g, "o", x, rowY, rowHeight);
-                firstAlt = false;
-                for (int i = 0; i < alt.Length; i++) {
-                    if (i > 0) x = DrawSeparator(g, "+", x, rowY, rowHeight);
-                    int w = KeyWidth(alt[i]);
-                    var r = new RectangleF(x + 0.5f, y + 0.5f, w - 1, KeyHeight - 1);
-                    using (GraphicsPath path = Ui.RoundedRect(r, 5 * UiScale)) {
-                        using var fill = new SolidBrush(SettingsForm.Surface);
-                        g.FillPath(fill, path);
-                        using var edge = new Pen(SettingsForm.Edge);
-                        g.DrawPath(edge, path);
-                    }
-                    // Sombra inferior: aspecto de tecla
-                    using (var shadow = new Pen(Color.FromArgb(90, 0, 0, 0), 1.5f)) {
-                        float r5 = 5 * UiScale;
-                        g.DrawLine(shadow, r.Left + r5, r.Bottom + 0.75f, r.Right - r5, r.Bottom + 0.75f);
-                    }
-                    TextRenderer.DrawText(g, alt[i], keyFont, new Rectangle(x, y, w, KeyHeight), SettingsForm.TextColor,
-                        TextFormatFlags.HorizontalCenter | TextFormatFlags.VerticalCenter | TextFormatFlags.NoPadding);
-                    x += w;
-                }
-            }
-        }
-
-        private int DrawSeparator(Graphics g, string text, int x, int rowY, int rowHeight) {
-            x += KeyGap;
-            int w = SeparatorWidth(text);
-            TextRenderer.DrawText(g, text, keyFont, new Rectangle(x, rowY, w, rowHeight), SettingsForm.SubText,
-                TextFormatFlags.HorizontalCenter | TextFormatFlags.VerticalCenter | TextFormatFlags.NoPadding);
-            return x + w + KeyGap;
+            return new Size(pad + contentWidth + pad, bottom - Px(18) + pad);
         }
     }
 }

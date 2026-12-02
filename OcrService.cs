@@ -6,6 +6,7 @@ using System.Text.RegularExpressions;
 using Windows.Globalization;
 using Windows.Graphics.Imaging;
 using Windows.Media.Ocr;
+using Windows.System.UserProfile;
 
 namespace Trazo {
 
@@ -16,50 +17,110 @@ namespace Trazo {
     internal static class OcrService {
 
         /// <remarks>
+        /// Todo se hace fuera del hilo de la ventana: preparar la imagen (ampliarla y pasarla a gris) lleva
+        /// su tiempo en zonas grandes y la captura se quedaría congelada.
         /// El motor se crea en cada lectura y no se guarda: crearlo apenas tarda unos milisegundos
         /// y así su memoria se libera al cerrar la captura en lugar de quedarse en reposo.
         /// </remarks>
-        public static async Task<string> RecognizeAsync(Bitmap source) {
-            OcrEngine engine = OcrEngine.TryCreateFromUserProfileLanguages()
+        public static Task<string> RecognizeAsync(Bitmap source) => Task.Run(() => Recognize(source));
+
+        private static async Task<string> Recognize(Bitmap source) {
+            List<OcrEngine> engines = CreateEngines();
+            Analysis analysis = Analyze(source);
+
+            // Primera pasada con una ampliación pensada para la letra habitual de pantalla
+            float scale = ClampScale(source, InitialScale);
+            List<LineBox> lines = await RecognizeAt(engines, source, scale, analysis.Main);
+
+            // El motor acierta más con letras de unos 30-40 píxeles de alto: si la que ha encontrado
+            // queda lejos de eso (letra muy pequeña o muy grande), se repite con la ampliación justa
+            double height = MedianLineHeight(lines) * scale;
+            if (height > 0 && (height < TargetLineHeight * 0.7 || height > TargetLineHeight * 1.8)) {
+                float better = ClampScale(source, scale * (float)(TargetLineHeight / height));
+                if (Math.Abs(better / scale - 1) > 0.2f) {
+                    List<LineBox> second = await RecognizeAt(engines, source, better, analysis.Main);
+                    if (second.Count > 0) {
+                        lines = second;
+                        scale = better;
+                    }
+                }
+            }
+
+            // Zona con partes claras y oscuras: cada parte se lee con su propio ajuste de tono
+            // y de cada lectura se queda el texto que cae en su parte
+            if (analysis.Other is Tone other) {
+                List<LineBox> extra = await RecognizeAt(engines, source, scale, other);
+                return JoinRegions(
+                    lines.Where(l => analysis.IsDark(l) == analysis.Main.Invert).ToList(),
+                    extra.Where(l => analysis.IsDark(l) == other.Invert).ToList());
+            }
+            return JoinParagraphs(lines);
+        }
+
+        // ───────────────────────────── Motores e idiomas ─────────────────────────────
+
+        /// <summary>
+        /// Motor del idioma principal y, si en Windows hay idiomas con otra escritura (cirílico, griego, chino…),
+        /// uno por cada una: el del idioma principal leería ese texto como letras latinas sin sentido.
+        /// </summary>
+        private static List<OcrEngine> CreateEngines() {
+            OcrEngine main = OcrEngine.TryCreateFromUserProfileLanguages()
                 ?? OcrEngine.TryCreateFromLanguage(new Language("es-ES"))
                 ?? OcrEngine.TryCreateFromLanguage(new Language("en-US"))
                 ?? throw new InvalidOperationException(
                     "No hay ningún idioma de OCR instalado en Windows.\n" +
                     "Instálalo en Configuración > Hora e idioma > Idioma y región.");
 
-            Tone tone = AnalyzeTone(source);
+            var engines = new List<OcrEngine> { main };
+            var scripts = new HashSet<string> { main.RecognizerLanguage.Script };
+            foreach (string tag in GlobalizationPreferences.Languages) {
+                var language = new Language(tag);
+                if (!OcrEngine.IsLanguageSupported(language) || !scripts.Add(language.Script)) continue;
+                if (OcrEngine.TryCreateFromLanguage(language) is OcrEngine engine) engines.Add(engine);
+            }
+            return engines;
+        }
 
-            // Primera pasada con una ampliación pensada para la letra habitual de pantalla
-            float scale = ClampScale(source, InitialScale);
-            OcrResult result = await RecognizeAt(engine, source, scale, tone);
-
-            // El motor acierta más con letras de unos 30-40 píxeles de alto: si la que ha encontrado
-            // queda lejos de eso (letra muy pequeña o muy grande), se repite con la ampliación justa
-            double height = MedianLineHeight(result);
-            if (height > 0 && (height < TargetLineHeight * 0.7 || height > TargetLineHeight * 1.8)) {
-                float better = ClampScale(source, scale * (float)(TargetLineHeight / height));
-                if (Math.Abs(better / scale - 1) > 0.2f) {
-                    OcrResult second = await RecognizeAt(engine, source, better, tone);
-                    if (second.Lines.Count > 0) result = second;
+        /// <summary>
+        /// Lee la imagen preparada con cada motor y se queda con el que reconoce claramente más letras;
+        /// si no hay una diferencia clara, con el del idioma principal.
+        /// </summary>
+        private static async Task<List<LineBox>> RecognizeAt(List<OcrEngine> engines, Bitmap source, float scale, Tone tone) {
+            using SoftwareBitmap bitmap = Prepare(source, scale, tone);
+            int margin = Margin(scale);
+            List<LineBox>? best = null;
+            int bestLetters = 0;
+            foreach (OcrEngine engine in engines) {
+                OcrResult result = await engine.RecognizeAsync(bitmap);
+                var lines = result.Lines.Where(l => l.Words.Count > 0).Select(l => new LineBox(l, margin, scale)).ToList();
+                int letters = lines.Sum(l => l.Text.Count(char.IsLetter));
+                if (best == null || letters > bestLetters * 1.2) {
+                    best = lines;
+                    bestLetters = letters;
                 }
             }
-
-            return JoinParagraphs(result.Lines);
+            return best!;
         }
+
+        // ───────────────────────────── Unión de renglones ─────────────────────────────
+
+        /// <summary>Texto de cada parte (clara y oscura), empezando por la que está más arriba (o más a la izquierda).</summary>
+        private static string JoinRegions(params List<LineBox>[] regions) =>
+            string.Join(Environment.NewLine, regions
+                .Where(r => r.Count > 0)
+                .OrderBy(r => r[0].Top).ThenBy(r => r[0].Left)
+                .Select(JoinParagraphs));
 
         /// <summary>
         /// El motor devuelve una línea por cada renglón visual, así que un párrafo que en pantalla
         /// ocupa varios renglones saldría partido. Se unen los renglones que, por su posición,
         /// son continuación del anterior; los títulos, listas y líneas sueltas se mantienen aparte.
         /// </summary>
-        private static string JoinParagraphs(IReadOnlyList<OcrLine> lines) {
+        private static string JoinParagraphs(List<LineBox> lines) {
             var sb = new StringBuilder();
             LineBox? prev = null;
 
-            foreach (OcrLine line in lines) {
-                if (line.Words.Count == 0) continue;
-                var box = new LineBox(line);
-
+            foreach (LineBox box in lines) {
                 if (prev == null) {
                     sb.Append(box.Text);
                 } else if (Continues(prev, box)) {
@@ -109,6 +170,7 @@ namespace Trazo {
 
         private static readonly Regex ListMarker = new(@"^\s*([•·▪◦‣►\-–—*]|\d{1,3}[.)]|[a-zA-Z][)])\s");
 
+        /// <summary>Renglón leído, con su posición en píxeles de la zona original (sin ampliar ni margen).</summary>
         private sealed class LineBox {
             public string Text { get; }
             public int WordCount { get; }
@@ -119,20 +181,157 @@ namespace Trazo {
             public double FirstWordWidth { get; }
             public double Height => Bottom - Top;
 
-            public LineBox(OcrLine line) {
+            public LineBox(OcrLine line, int margin, float scale) {
                 Text = line.Text;
                 WordCount = line.Words.Count;
-                Left = Top = double.MaxValue;
-                Right = Bottom = double.MinValue;
+                double left = double.MaxValue, top = double.MaxValue, right = double.MinValue, bottom = double.MinValue;
                 foreach (OcrWord w in line.Words) {
                     var r = w.BoundingRect;
-                    Left = Math.Min(Left, r.X);
-                    Top = Math.Min(Top, r.Y);
-                    Right = Math.Max(Right, r.X + r.Width);
-                    Bottom = Math.Max(Bottom, r.Y + r.Height);
+                    left = Math.Min(left, r.X);
+                    top = Math.Min(top, r.Y);
+                    right = Math.Max(right, r.X + r.Width);
+                    bottom = Math.Max(bottom, r.Y + r.Height);
                 }
-                FirstWordWidth = line.Words[0].BoundingRect.Width;
+                Left = (left - margin) / scale;
+                Top = (top - margin) / scale;
+                Right = (right - margin) / scale;
+                Bottom = (bottom - margin) / scale;
+                FirstWordWidth = line.Words[0].BoundingRect.Width / scale;
             }
+        }
+
+        /// <summary>Alto típico de los renglones encontrados, en píxeles de la zona original.</summary>
+        private static double MedianLineHeight(List<LineBox> lines) {
+            if (lines.Count == 0) return 0;
+            List<double> heights = lines.Select(l => l.Height).OrderBy(h => h).ToList();
+            return heights[heights.Count / 2];
+        }
+
+        // ───────────────────────────── Análisis del tono ─────────────────────────────
+
+        /// <summary>
+        /// Brillo del fondo y de la tinta, para pasar la zona a texto oscuro sobre fondo claro
+        /// con el máximo contraste (el motor falla más con texto claro sobre fondo oscuro o con poco contraste).
+        /// </summary>
+        private readonly struct Tone {
+            public readonly bool Invert;
+            /// <summary>Brillo (ya invertido si hace falta) que pasa a negro y a blanco.</summary>
+            public readonly int Ink, Paper;
+            public Tone(bool invert, int ink, int paper) { Invert = invert; Ink = ink; Paper = paper; }
+        }
+
+        /// <summary>
+        /// Tono de la zona. Si tiene partes de fondo claro y de fondo oscuro que ocupan bastante
+        /// (por ejemplo, una barra lateral oscura junto a una página clara), hay un tono para cada una.
+        /// </summary>
+        private sealed class Analysis {
+            public Tone Main { get; }
+            public Tone? Other { get; }
+            /// <summary>Qué bloques de la zona tienen fondo oscuro; solo si hay dos tonos.</summary>
+            private readonly bool[,]? darkBlocks;
+
+            public Analysis(Tone main, Tone? other = null, bool[,]? darkBlocks = null) {
+                Main = main;
+                Other = other;
+                this.darkBlocks = darkBlocks;
+            }
+
+            /// <summary>Si el renglón está sobre fondo oscuro, según el bloque donde cae su centro.</summary>
+            public bool IsDark(LineBox line) {
+                if (darkBlocks == null) return Main.Invert;
+                int col = (int)((line.Left + line.Right) / 2 / BlockSize), row = (int)((line.Top + line.Bottom) / 2 / BlockSize);
+                col = Math.Max(0, Math.Min(darkBlocks.GetLength(0) - 1, col));
+                row = Math.Max(0, Math.Min(darkBlocks.GetLength(1) - 1, row));
+                return darkBlocks[col, row];
+            }
+        }
+
+        /// <summary>Lado de los bloques en que se divide la zona para ver qué partes tienen fondo claro u oscuro.</summary>
+        private const int BlockSize = 24;
+        /// <summary>Parte de los bloques que debe tener cada tono para leer la zona en dos pasadas.</summary>
+        private const double MixedShare = 0.1;
+
+
+        private static Analysis Analyze(Bitmap source) {
+            int w = source.Width, h = source.Height;
+            byte[] px = ReadPixels(source, out int stride);
+            int LumaAt(int x, int y) {
+                int i = y * stride + x * 4;
+                return Ui.Luma(px[i + 2], px[i + 1], px[i]);
+            }
+
+            var all = new int[256];
+            // Basta con una muestra de unos 400.000 píxeles
+            int step = Math.Max(1, (int)Math.Sqrt((double)w * h / 400_000));
+            for (int y = 0; y < h; y += step) {
+                for (int x = 0; x < w; x += step) all[LumaAt(x, y)]++;
+            }
+
+            // El fondo de cada bloque es su brillo mediano (el texto ocupa una parte pequeña)
+            int cols = (w + BlockSize - 1) / BlockSize, rows = (h + BlockSize - 1) / BlockSize;
+            var darkBlocks = new bool[cols, rows];
+            var darkPapers = new List<int>();
+            var lightPapers = new List<int>();
+            var block = new int[256];
+            for (int c = 0; c < cols; c++) {
+                for (int r = 0; r < rows; r++) {
+                    Array.Clear(block, 0, block.Length);
+                    int x1 = Math.Min(w, (c + 1) * BlockSize), y1 = Math.Min(h, (r + 1) * BlockSize);
+                    for (int y = r * BlockSize; y < y1; y += 2) {
+                        for (int x = c * BlockSize; x < x1; x += 2) block[LumaAt(x, y)]++;
+                    }
+                    int paper = Percentile(block, 0.5);
+                    darkBlocks[c, r] = paper < 128;
+                    (paper < 128 ? darkPapers : lightPapers).Add(paper);
+                }
+            }
+
+            int blocks = cols * rows;
+            if (blocks >= 8 && darkPapers.Count >= blocks * MixedShare && lightPapers.Count >= blocks * MixedShare) {
+                Tone light = MakeTone(all, invert: false, Median(lightPapers));
+                Tone dark = MakeTone(all, invert: true, 255 - Median(darkPapers));
+                // Primero el tono de la parte que más ocupa
+                return darkPapers.Count > lightPapers.Count
+                    ? new Analysis(dark, light, darkBlocks)
+                    : new Analysis(light, dark, darkBlocks);
+            }
+
+            // Un solo tono: el fondo es lo que hay en los bordes de la zona
+            var border = new int[256];
+            for (int x = 0; x < w; x++) { border[LumaAt(x, 0)]++; border[LumaAt(x, h - 1)]++; }
+            for (int y = 0; y < h; y++) { border[LumaAt(0, y)]++; border[LumaAt(w - 1, y)]++; }
+            int background = Percentile(border, 0.5);
+            bool invert = background < 128;
+            return new Analysis(MakeTone(all, invert, invert ? 255 - background : background));
+        }
+
+        /// <summary>
+        /// Tono con ese fondo (ya invertido si hace falta). La tinta es lo más oscuro,
+        /// sin hacer caso de unos pocos píxeles sueltos.
+        /// </summary>
+        private static Tone MakeTone(int[] histogram, bool invert, int paper) {
+            int need = Math.Max(5, histogram.Sum() / 2000), seen = 0, ink = 0;
+            for (int v = 0; v < 256; v++) {
+                seen += histogram[invert ? 255 - v : v];
+                if (seen >= need) { ink = v; break; }
+            }
+            // Sin contraste apreciable (zona lisa): no se estira
+            if (paper - ink < 8) return new Tone(invert, 0, 255);
+            return new Tone(invert, ink, paper);
+        }
+
+        private static int Median(List<int> values) {
+            values.Sort();
+            return values[values.Count / 2];
+        }
+
+        private static int Percentile(int[] histogram, double p) {
+            int total = histogram.Sum(), target = (int)(total * p), seen = 0;
+            for (int v = 0; v < 256; v++) {
+                seen += histogram[v];
+                if (seen > target) return v;
+            }
+            return 255;
         }
 
         // ───────────────────────────── Preparación de la imagen ─────────────────────────────
@@ -145,69 +344,6 @@ namespace Trazo {
         /// <summary>Límite de píxeles de la imagen ampliada, para no gastar demasiada memoria ni tiempo.</summary>
         private const double MaxPixels = 8_000_000;
 
-        /// <summary>
-        /// Brillo del fondo y de la tinta de la zona, para pasarla a texto oscuro sobre fondo claro
-        /// con el máximo contraste (el motor falla más con texto claro sobre fondo oscuro o con poco contraste).
-        /// </summary>
-        private readonly struct Tone {
-            public readonly bool Invert;
-            /// <summary>Brillo (ya invertido si hace falta) que pasa a negro y a blanco.</summary>
-            public readonly int Ink, Paper;
-            public Tone(bool invert, int ink, int paper) { Invert = invert; Ink = ink; Paper = paper; }
-        }
-
-        private static int Luma(byte b, byte g, byte r) => (r * 299 + g * 587 + b * 114) / 1000;
-
-        private static Tone AnalyzeTone(Bitmap source) {
-            int w = source.Width, h = source.Height;
-            byte[] px = ReadPixels(source, out int stride);
-            var all = new int[256];
-            var border = new int[256];
-            // Basta con una muestra de unos 400.000 píxeles
-            int step = Math.Max(1, (int)Math.Sqrt((double)w * h / 400_000));
-            for (int y = 0; y < h; y += step) {
-                int row = y * stride;
-                for (int x = 0; x < w; x += step) {
-                    int i = row + x * 4;
-                    all[Luma(px[i], px[i + 1], px[i + 2])]++;
-                }
-            }
-            // El fondo es lo que hay en los bordes de la zona
-            for (int x = 0; x < w; x++) { AddBorder(x, 0); AddBorder(x, h - 1); }
-            for (int y = 0; y < h; y++) { AddBorder(0, y); AddBorder(w - 1, y); }
-            void AddBorder(int x, int y) {
-                int i = y * stride + x * 4;
-                border[Luma(px[i], px[i + 1], px[i + 2])]++;
-            }
-
-            int background = Percentile(border, 0.5);
-            bool invert = background < 128;
-            if (invert) {
-                Array.Reverse(all);
-                background = 255 - background;
-            }
-
-            // Tinta: lo más oscuro, sin hacer caso de unos pocos píxeles sueltos
-            int total = all.Sum();
-            int need = Math.Max(5, total / 2000), seen = 0, ink = 0;
-            for (int v = 0; v < 256; v++) {
-                seen += all[v];
-                if (seen >= need) { ink = v; break; }
-            }
-            // Sin contraste apreciable (zona lisa): no se estira
-            if (background - ink < 8) { ink = 0; background = 255; }
-            return new Tone(invert, ink, background);
-        }
-
-        private static int Percentile(int[] histogram, double p) {
-            int total = histogram.Sum(), target = (int)(total * p), seen = 0;
-            for (int v = 0; v < 256; v++) {
-                seen += histogram[v];
-                if (seen > target) return v;
-            }
-            return 255;
-        }
-
         /// <summary>Ampliación limitada por el tamaño máximo que admite el motor y por la memoria.</summary>
         private static float ClampScale(Bitmap source, float scale) {
             scale = Math.Max(MinScale, Math.Min(MaxScale, scale));
@@ -219,11 +355,6 @@ namespace Trazo {
 
         /// <summary>Margen alrededor: el motor lee mal (o no lee) las letras que tocan el borde de la imagen.</summary>
         private static int Margin(float scale) => (int)Math.Round(Math.Max(16, 10 * scale));
-
-        private static async Task<OcrResult> RecognizeAt(OcrEngine engine, Bitmap source, float scale, Tone tone) {
-            using SoftwareBitmap bitmap = Prepare(source, scale, tone);
-            return await engine.RecognizeAsync(bitmap);
-        }
 
         /// <summary>
         /// Amplía la zona, la pasa a gris con el texto oscuro sobre fondo blanco y el contraste estirado
@@ -258,7 +389,7 @@ namespace Trazo {
             for (int y = 0; y < h; y++) {
                 int s = y * stride, d = ((y + margin) * outW + margin) * 4;
                 for (int x = 0; x < w; x++, s += 4, d += 4) {
-                    byte v = map[Luma(src[s], src[s + 1], src[s + 2])];
+                    byte v = map[Ui.Luma(src[s + 2], src[s + 1], src[s])];
                     dst[d] = dst[d + 1] = dst[d + 2] = v;
                 }
             }
@@ -276,23 +407,6 @@ namespace Trazo {
             } finally {
                 bmp.UnlockBits(data);
             }
-        }
-
-        /// <summary>Alto típico de los renglones encontrados, en píxeles de la imagen que ha leído el motor.</summary>
-        private static double MedianLineHeight(OcrResult result) {
-            var heights = new List<double>();
-            foreach (OcrLine line in result.Lines) {
-                if (line.Words.Count == 0) continue;
-                double top = double.MaxValue, bottom = double.MinValue;
-                foreach (OcrWord word in line.Words) {
-                    top = Math.Min(top, word.BoundingRect.Y);
-                    bottom = Math.Max(bottom, word.BoundingRect.Y + word.BoundingRect.Height);
-                }
-                heights.Add(bottom - top);
-            }
-            if (heights.Count == 0) return 0;
-            heights.Sort();
-            return heights[heights.Count / 2];
         }
     }
 }

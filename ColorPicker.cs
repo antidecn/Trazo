@@ -20,6 +20,11 @@ namespace Trazo {
         private readonly IList<string> recent;
         private readonly List<Color> recentColors = new();
 
+        // "Sin color": una muestra más al principio de la paleta (en las muestras se marca con Color.Empty)
+        private readonly bool allowNone;
+        private readonly bool originalNone;
+        private bool none;
+
         // El color se guarda en HSV para no perder el tono al llevarlo al gris, al blanco o al negro
         private float hue, sat, val;
 
@@ -43,10 +48,14 @@ namespace Trazo {
 
         public Color Color => FromHsv(hue, sat, val);
 
-        /// <param name="current">Color con el que se abre.</param>
+        /// <param name="current">Color con el que se abre; null si no hay color (solo con <paramref name="allowNone"/>).</param>
         /// <param name="recent">Últimos colores (#RRGGBB, el más reciente primero); al aceptar se añade el elegido.</param>
-        public ColorPicker(Color current, IList<string> recent) {
-            original = Color.FromArgb(current.R, current.G, current.B);
+        /// <param name="allowNone">Ofrece la muestra "Sin color".</param>
+        private ColorPicker(Color? current, IList<string> recent, bool allowNone) {
+            Color start = current ?? Color.White;
+            original = Color.FromArgb(start.R, start.G, start.B);
+            this.allowNone = allowNone;
+            none = originalNone = allowNone && current == null;
             this.recent = recent;
             foreach (string hex in recent) {
                 if (Ui.TryParseHex(hex, out Color c)) recentColors.Add(c);
@@ -94,11 +103,26 @@ namespace Trazo {
 
         /// <summary>Abre el selector junto al cursor y devuelve el color elegido, o null si se cancela.</summary>
         public static Color? Pick(IWin32Window owner, Color current, IList<string> recent) {
-            using var picker = new ColorPicker(current, recent);
-            // Junto al cursor, dentro de la pantalla en la que está (la captura cubre todos los monitores)
+            using var picker = new ColorPicker(current, recent, allowNone: false);
+            return picker.ShowNearCursor(owner) ? picker.Color : null;
+        }
+
+        /// <summary>
+        /// Como <see cref="Pick"/>, con la muestra "Sin color" al principio de la paleta.
+        /// Devuelve false si se cancela; si se elige sin color, <paramref name="picked"/> es null.
+        /// </summary>
+        public static bool PickOrNone(IWin32Window owner, Color? current, IList<string> recent, out Color? picked) {
+            using var picker = new ColorPicker(current, recent, allowNone: true);
+            bool accepted = picker.ShowNearCursor(owner);
+            picked = picker.none ? null : picker.Color;
+            return accepted;
+        }
+
+        /// <summary>Junto al cursor, dentro de la pantalla en la que está (la captura cubre todos los monitores).</summary>
+        private bool ShowNearCursor(IWin32Window owner) {
             Point cursor = Cursor.Position;
-            picker.Location = new Point(cursor.X + 12, cursor.Y + 12);
-            return picker.ShowDialog(owner) == DialogResult.OK ? picker.Color : null;
+            Location = new Point(cursor.X + 12, cursor.Y + 12);
+            return ShowDialog(owner) == DialogResult.OK;
         }
 
         /// <summary>Añade el color al principio de la lista de recientes, sin repetirlo.</summary>
@@ -113,7 +137,7 @@ namespace Trazo {
 
         private void Accept() {
             if (!Ui.TryParseHex(hexBox.Text, out _)) UpdateHex();
-            Remember(recent, Color);
+            if (!none) Remember(recent, Color);
             DialogResult = DialogResult.OK;
         }
 
@@ -151,15 +175,16 @@ namespace Trazo {
         private void ArrangeControls() {
             scale = DeviceDpi / 96f;
             captionFont?.Dispose();
-            captionFont = new Font("Segoe UI", 12f * scale, FontStyle.Regular, GraphicsUnit.Pixel);
+            captionFont = UiFont.Title(12f * scale, GraphicsUnit.Pixel);
             hexFont?.Dispose();
-            hexBox.Font = hexFont = new Font("Consolas", 14f * scale, FontStyle.Regular, GraphicsUnit.Pixel);
+            hexBox.Font = hexFont = UiFont.Text(14f * scale, GraphicsUnit.Pixel);
             buttonFont?.Dispose();
-            okButton.Font = cancelButton.Font = buttonFont = new Font("Segoe UI", 12f * scale, FontStyle.Regular, GraphicsUnit.Pixel);
+            okButton.Font = cancelButton.Font = buttonFont = UiFont.Text(12f * scale, GraphicsUnit.Pixel);
 
             int pad = S(16), gap = S(10);
             int swatch = S(22), swatchGap = S(6);
-            int contentWidth = Palette.Length * swatch + (Palette.Length - 1) * swatchGap;
+            Color[] palette = allowNone ? Palette.Prepend(Color.Empty).ToArray() : Palette;
+            int contentWidth = palette.Length * swatch + (palette.Length - 1) * swatchGap;
             int hueWidth = S(16);
 
             svRect = new Rectangle(pad, pad, contentWidth - hueWidth - gap, S(170));
@@ -179,8 +204,8 @@ namespace Trazo {
             int captionH = S(20);
             paletteCaption = new Rectangle(pad, y, contentWidth, captionH);
             y += captionH;
-            for (int i = 0; i < Palette.Length; i++) {
-                swatches.Add((new Rectangle(pad + i * (swatch + swatchGap), y, swatch, swatch), Palette[i]));
+            for (int i = 0; i < palette.Length; i++) {
+                swatches.Add((new Rectangle(pad + i * (swatch + swatchGap), y, swatch, swatch), palette[i]));
             }
             y += swatch;
             if (recentColors.Count > 0) {
@@ -257,8 +282,8 @@ namespace Trazo {
             using (GraphicsPath path = Ui.RoundedRect(previewRect, radius)) {
                 g.SetClip(path);
                 int half = previewRect.Height / 2;
-                using (var b = new SolidBrush(Color)) g.FillRectangle(b, previewRect.X, previewRect.Y, previewRect.Width, half);
-                using (var b = new SolidBrush(original)) g.FillRectangle(b, previewRect.X, previewRect.Y + half, previewRect.Width, previewRect.Height - half);
+                FillPreview(g, new Rectangle(previewRect.X, previewRect.Y, previewRect.Width, half), none ? null : Color);
+                FillPreview(g, new Rectangle(previewRect.X, previewRect.Y + half, previewRect.Width, previewRect.Height - half), originalNone ? null : original);
                 g.ResetClip();
                 using var edge = new Pen(SettingsForm.Edge, 1f);
                 g.DrawPath(edge, path);
@@ -280,13 +305,25 @@ namespace Trazo {
             Color current = Color;
             for (int i = 0; i < swatches.Count; i++) {
                 (Rectangle rect, Color c) = swatches[i];
-                using GraphicsPath path = Ui.RoundedRect(new RectangleF(rect.X + 0.5f, rect.Y + 0.5f, rect.Width - 1, rect.Height - 1), 5 * scale);
-                using (var b = new SolidBrush(c)) g.FillPath(b, path);
-                bool chosen = c.ToArgb() == current.ToArgb();
-                Color ink = chosen || i == hoverSwatch ? Color.White : Color.FromArgb(70, 255, 255, 255);
-                using var pen = new Pen(ink, chosen ? 2f * scale : 1f);
-                g.DrawPath(pen, path);
+                if (c.IsEmpty) {
+                    // Sin color: blanca y tachada con una raya roja, como el botón de relleno sin color
+                    Ui.DrawSwatch(g, rect, Color.White, none, i == hoverSwatch, scale);
+                    DrawNoColorSlash(g, Rectangle.Inflate(rect, -S(3), -S(3)));
+                } else {
+                    Ui.DrawSwatch(g, rect, c, !none && c.ToArgb() == current.ToArgb(), i == hoverSwatch, scale);
+                }
             }
+        }
+
+        /// <summary>Medio cuadro de la muestra: el color o, sin color, blanco tachado.</summary>
+        private void FillPreview(Graphics g, Rectangle r, Color? color) {
+            using (var b = new SolidBrush(color ?? Color.White)) g.FillRectangle(b, r);
+            if (color == null) DrawNoColorSlash(g, r);
+        }
+
+        private void DrawNoColorSlash(Graphics g, Rectangle r) {
+            using var slash = new Pen(Color.FromArgb(220, 40, 40), 2f * scale) { StartCap = LineCap.Round, EndCap = LineCap.Round };
+            g.DrawLine(slash, r.Left, r.Bottom, r.Right, r.Top);
         }
 
         /// <summary>Anillo blanco con contorno oscuro, relleno del color que marca.</summary>
@@ -328,7 +365,12 @@ namespace Trazo {
             } else {
                 int i = SwatchAt(e.Location);
                 if (i < 0) return;
-                SetColor(swatches[i].Color);
+                if (swatches[i].Color.IsEmpty) {
+                    none = true;
+                    Invalidate();
+                } else {
+                    SetColor(swatches[i].Color);
+                }
                 // Doble clic en una muestra: se elige y se cierra
                 if (e.Clicks >= 2) Accept();
             }
@@ -365,6 +407,7 @@ namespace Trazo {
         private int SwatchAt(Point p) => swatches.FindIndex(s => s.Rect.Contains(p));
 
         private void DragTo(Point p) {
+            none = false;
             if (dragging == Drag.SatVal) {
                 sat = Clamp01((p.X - svRect.X) / (float)(svRect.Width - 1));
                 val = 1 - Clamp01((p.Y - svRect.Y) / (float)(svRect.Height - 1));
@@ -383,6 +426,7 @@ namespace Trazo {
 
         /// <param name="updateHex">False mientras se escribe en el cuadro del código, para no pisar lo escrito.</param>
         private void SetColor(Color c, bool updateHex = true) {
+            none = false;
             float oldHue = hue;
             ToHsv(c, out hue, out sat, out val);
             // Grises: se conserva el tono que hubiera para que la barra no salte

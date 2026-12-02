@@ -4,7 +4,7 @@ namespace Trazo {
 
     /// <summary>
     /// Aviso discreto de versión nueva, con el aspecto de Trazo: tarjeta oscura en la esquina inferior derecha,
-    /// encima de la bandeja, con el logo, la versión y dos botones. No roba el foco, aparece con un fundido
+    /// encima de la bandeja, con el logotipo, la versión y dos botones. No roba el foco, aparece con un fundido
     /// y se cierra sola al cabo de un rato (no mientras el ratón está encima). Solo avisa: no descarga nada.
     /// </summary>
     internal sealed class UpdateToast : Form {
@@ -43,10 +43,10 @@ namespace Trazo {
             SetStyle(ControlStyles.UserPaint | ControlStyles.AllPaintingInWmPaint | ControlStyles.OptimizedDoubleBuffer, true);
 
             scale = DeviceDpi / 96f;
-            titleFont = new Font("Segoe UI Semibold", 10.5f * 96f / 72f * scale, FontStyle.Regular, GraphicsUnit.Pixel);
-            bodyFont = new Font("Segoe UI", 9f * 96f / 72f * scale, FontStyle.Regular, GraphicsUnit.Pixel);
-            buttonFont = new Font("Segoe UI", 9f * 96f / 72f * scale, FontStyle.Regular, GraphicsUnit.Pixel);
-            using (Icon icon = Icons.AppIcon(LogoSize)) logo = icon.ToBitmap();
+            titleFont = UiFont.Title(10.5f * 96f / 72f * scale, GraphicsUnit.Pixel);
+            bodyFont = UiFont.Text(9f * 96f / 72f * scale, GraphicsUnit.Pixel);
+            buttonFont = UiFont.Text(9f * 96f / 72f * scale, GraphicsUnit.Pixel);
+            logo = Icons.Logotype(Px(16), Color.White);
 
             LayoutCard();
 
@@ -55,18 +55,21 @@ namespace Trazo {
         }
 
         private int Px(float logical) => (int)Math.Round(logical * scale);
-        private int LogoSize => Px(36);
 
-        /// <summary>Coloca el contenido, calcula el tamaño y pone la tarjeta sobre la bandeja.</summary>
+        /// <summary>Altura a la que empieza el título, debajo del logotipo.</summary>
+        private int textTop;
+
+        /// <summary>Coloca el contenido (el logotipo arriba y debajo el texto y los botones), calcula el tamaño y pone la tarjeta sobre la bandeja.</summary>
         private void LayoutCard() {
-            int pad = Px(16), gap = Px(12);
-            int textLeft = pad + LogoSize + gap;
+            int pad = Px(16);
+            int textLeft = pad;
+            textTop = pad + logo.Height + Px(12);
             Size titleSize = TextRenderer.MeasureText(title, titleFont);
             Size bodySize = TextRenderer.MeasureText(body, bodyFont);
             int textWidth = Math.Max(titleSize.Width, bodySize.Width);
-            int width = Math.Max(Px(340), textLeft + textWidth + pad + Px(16));
+            int width = Math.Max(Px(320), textLeft + textWidth + pad + Px(16));
 
-            int y = pad + titleSize.Height + Px(4) + bodySize.Height + Px(14);
+            int y = textTop + titleSize.Height + Px(4) + bodySize.Height + Px(14);
             int buttonHeight = Px(30);
             int viewWidth = TextRenderer.MeasureText("Ver la versión", buttonFont).Width + Px(28);
             int laterWidth = TextRenderer.MeasureText("Ahora no", buttonFont).Width + Px(28);
@@ -170,12 +173,12 @@ namespace Trazo {
             Ui.DrawWindows10Border(g, Size);
 
             int pad = Px(16);
-            g.DrawImage(logo, new Rectangle(pad, pad, LogoSize, LogoSize));
+            g.DrawImageUnscaled(logo, pad, pad);
 
             int textLeft = viewButton.Left;
             Size titleSize = TextRenderer.MeasureText(title, titleFont);
-            TextRenderer.DrawText(g, title, titleFont, new Point(textLeft - Px(2), pad), SettingsForm.TextColor, TextFormatFlags.NoPrefix);
-            TextRenderer.DrawText(g, body, bodyFont, new Point(textLeft - Px(2), pad + titleSize.Height + Px(4)), SettingsForm.SubText, TextFormatFlags.NoPrefix);
+            TextRenderer.DrawText(g, title, titleFont, new Point(textLeft - Px(2), textTop), SettingsForm.TextColor, TextFormatFlags.NoPrefix);
+            TextRenderer.DrawText(g, body, bodyFont, new Point(textLeft - Px(2), textTop + titleSize.Height + Px(4)), SettingsForm.SubText, TextFormatFlags.NoPrefix);
 
             DrawButton(g, viewButton, "Ver la versión", primary: true);
             DrawButton(g, laterButton, "Ahora no", primary: false);

@@ -2,7 +2,7 @@ using System.Drawing.Drawing2D;
 
 namespace Trazo {
 
-    internal enum IconKind { Arrow, PathArrowStraight, PathArrowRounded, Line, Rectangle, Ellipse, Text, Pixelate, Picker, Undo, Ocr, Copy, Save, Close, Update, Help, Check }
+    internal enum IconKind { Arrow, PathArrowStraight, PathArrowRounded, Line, Rectangle, Ellipse, Text, Pixelate, Picker, Undo, Ocr, Copy, Save, Close, Update, Help, Check, Pencil, Guides, AddSeparator }
 
     /// <summary>
     /// Iconos de la barra dibujados por código: nítidos a cualquier escala y sin archivos de recursos.
@@ -13,12 +13,41 @@ namespace Trazo {
         /// <summary>Iconos y texto claros sobre los fondos oscuros de Trazo.</summary>
         public static readonly Color LightInk = Color.FromArgb(240, 240, 240);
 
-        /// <summary>Logo de Trazo (Trazo.ico embebido) en el tamaño más cercano al pedido.</summary>
-        public static Icon AppIcon(int size) => LoadIcon("Trazo.ico", size);
-
         /// <summary>Símbolo para la bandeja: en negro sobre la barra de tareas clara y en blanco sobre la oscura.</summary>
         public static Icon TrayIcon(int size, bool lightTaskbar) =>
             LoadIcon(lightTaskbar ? "TrazoTrayBlack.ico" : "TrazoTray.ico", size);
+
+        /// <summary>
+        /// Logotipo de Trazo (el nombre) de esa altura, sobre transparente. Se dibuja desde sus vectores
+        /// (TrazoLogotipo.bin, que genera assets\build-assets.ps1), así queda nítido a cualquier escala.
+        /// </summary>
+        public static Bitmap Logotype(int height, Color color) {
+            using GraphicsPath shape = LoadPath("TrazoLogotipo.bin");
+            RectangleF b = shape.GetBounds();
+            float scale = height / b.Height;
+            var bmp = new Bitmap((int)Math.Ceiling(b.Width * scale), height);
+            using var g = Graphics.FromImage(bmp);
+            g.SmoothingMode = SmoothingMode.AntiAlias;
+            g.PixelOffsetMode = PixelOffsetMode.HighQuality;
+            g.ScaleTransform(scale, scale);
+            using var brush = new SolidBrush(color);
+            g.FillPath(brush, shape);
+            return bmp;
+        }
+
+        /// <summary>Trazado guardado como número de puntos y, por cada uno, x, y (float) y su tipo (byte).</summary>
+        private static GraphicsPath LoadPath(string resource) {
+            using Stream stream = typeof(Icons).Assembly.GetManifestResourceStream(resource)!;
+            using var reader = new BinaryReader(stream);
+            int count = reader.ReadInt32();
+            var points = new PointF[count];
+            var types = new byte[count];
+            for (int i = 0; i < count; i++) {
+                points[i] = new PointF(reader.ReadSingle(), reader.ReadSingle());
+                types[i] = reader.ReadByte();
+            }
+            return new GraphicsPath(points, types, FillMode.Winding);
+        }
 
         private static Icon LoadIcon(string resource, int size) {
             using Stream stream = typeof(Icons).Assembly.GetManifestResourceStream(resource)!;
@@ -125,6 +154,38 @@ namespace Trazo {
                         g.DrawLine(pen, 18, 6, 6, 18);
                         break;
 
+                    case IconKind.Pencil:
+                        // Lápiz en diagonal: cuerpo con la punta abajo a la izquierda y la línea de la goma
+                        g.DrawPolygon(pen, new PointF[] { new(15, 5), new(19, 9), new(9, 19), new(5, 19), new(5, 15) });
+                        g.DrawLine(pen, 12.5f, 7.5f, 16.5f, 11.5f);
+                        break;
+
+                    case IconKind.Guides:
+                        // Imán en herradura (los elementos se "pegan" a las guías), con los polos marcados
+                        using (var magnet = new GraphicsPath()) {
+                            magnet.AddLine(4, 3.5f, 4, 12.5f);
+                            magnet.AddArc(4, 4.5f, 16, 16, 180, -180);
+                            magnet.AddLine(20, 12.5f, 20, 3.5f);
+                            magnet.AddLine(20, 3.5f, 14.5f, 3.5f);
+                            magnet.AddLine(14.5f, 3.5f, 14.5f, 12.5f);
+                            magnet.AddArc(9.5f, 10, 5, 5, 0, 180);
+                            magnet.AddLine(9.5f, 12.5f, 9.5f, 3.5f);
+                            magnet.CloseFigure();
+                            g.DrawPath(pen, magnet);
+                        }
+                        g.DrawLine(pen, 4, 8, 9.5f, 8);
+                        g.DrawLine(pen, 14.5f, 8, 20, 8);
+                        break;
+
+                    case IconKind.AddSeparator:
+                        // Un separador vertical entre dos botones, con un + encima
+                        g.DrawLine(pen, 12, 10, 12, 21);
+                        g.DrawRectangle(pen, 3, 12.5f, 5, 7);
+                        g.DrawRectangle(pen, 16, 12.5f, 5, 7);
+                        g.DrawLine(pen, 12, 2.5f, 12, 7.5f);
+                        g.DrawLine(pen, 9.5f, 5, 14.5f, 5);
+                        break;
+
                     case IconKind.Check:
                         g.DrawLines(pen, new PointF[] { new(5, 12.5f), new(10, 17.5f), new(19, 7) });
                         break;
@@ -186,13 +247,29 @@ namespace Trazo {
             g.Restore(state);
         }
 
-        /// <summary>Cuadrado hueco con el color del borde.</summary>
-        public static Bitmap Stroke(Color color, int size) => Draw(size, g => {
+        /// <summary>Rotulador en diagonal sobre una franja con el color del subrayador.</summary>
+        public static Bitmap Highlighter(Color color, int size, Color ink) => Draw(size, g => {
+            using (var band = new SolidBrush(color)) g.FillRectangle(band, 3, 17.5f, 18, 4.5f);
+            using var pen = new Pen(ink, 2f) { LineJoin = LineJoin.Round };
+            // Cuerpo y punta biselada, que apoya sobre la franja
+            g.DrawPolygon(pen, new PointF[] { new(9.5f, 12.5f), new(17, 5), new(20, 8), new(12.5f, 15.5f) });
+            using var tip = new SolidBrush(ink);
+            g.FillPolygon(tip, new PointF[] { new(9.5f, 12.5f), new(12.5f, 15.5f), new(8.5f, 17.5f), new(7.5f, 16.5f) });
+        });
+
+        /// <summary>Cuadrado hueco con el color del borde, o tachado si no hay borde.</summary>
+        public static Bitmap Stroke(Color? color, int size) => Draw(size, g => {
             using var outline = new Pen(Color.FromArgb(150, 150, 150), 1f);
             g.DrawRectangle(outline, 3, 3, 18, 18);
             g.DrawRectangle(outline, 8, 8, 8, 8);
-            using var pen = new Pen(color, 4f);
-            g.DrawRectangle(pen, 5.5f, 5.5f, 13, 13);
+            if (color is Color c) {
+                using var pen = new Pen(c, 4f);
+                g.DrawRectangle(pen, 5.5f, 5.5f, 13, 13);
+            } else {
+                // Sin borde: tachado, como el relleno sin color
+                using var red = new Pen(Color.FromArgb(220, 40, 40), 2f);
+                g.DrawLine(red, 4, 20, 20, 4);
+            }
         });
 
         /// <summary>Cuadrado relleno con el color de fondo, o tachado si no hay relleno.</summary>

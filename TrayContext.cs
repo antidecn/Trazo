@@ -10,7 +10,6 @@ namespace Trazo {
 
         private readonly NotifyIcon trayIcon;
         private readonly HotkeyWindow hotkeys;
-        private readonly Icon icon;
         private Icon trayImage;
         private bool lightTaskbar;
         private readonly AppSettings settings;
@@ -23,11 +22,11 @@ namespace Trazo {
         private bool exiting;
 
         public TrayContext() {
-            // Mismo tamaño para las dos: el de la bandeja y el de la barra de título con el escalado actual
+            // El tamaño de los iconos de la bandeja con el escalado actual
             int iconSize = SystemInformation.SmallIconSize.Width;
-            icon = Icons.AppIcon(iconSize);
-            lightTaskbar = IsTaskbarLight();
+            lightTaskbar = Ui.IsTaskbarLight();
             trayImage = Icons.TrayIcon(iconSize, lightTaskbar);
+            ShellIcons.ApplyInBackground(lightTaskbar);
             settings = AppSettings.Load();
 
             // Una actualización del instalador vuelve a crear el inicio automático: se respeta lo elegido
@@ -36,10 +35,7 @@ namespace Trazo {
 
             // Mismo estilo oscuro que la configuración y la barra de la captura
             ContextMenuStrip menu = DarkMenu.Create();
-            using (Icon logo = Icons.AppIcon(DarkMenu.TrailingSize(menu))) {
-                // Con el logo de Trazo a la derecha
-                DarkMenu.AddItem(menu, "Configuración…", OpenSettings, logo.ToBitmap());
-            }
+            DarkMenu.AddItem(menu, "Configuración…", OpenSettings);
             DarkMenu.AddItem(menu, "Atajos de teclado", ShowShortcuts);
             updateItem = DarkMenu.AddItem(menu, "Buscar actualizaciones…", () => _ = CheckForUpdatesAsync());
             DarkMenu.AddSeparator(menu);
@@ -86,23 +82,13 @@ namespace Trazo {
             updateTimer.Start();
         }
 
-        /// <summary>Modo claro u oscuro de la barra de tareas (independiente del de las aplicaciones).</summary>
-        private static bool IsTaskbarLight() {
-            try {
-                using RegistryKey? key = Registry.CurrentUser.OpenSubKey(@"Software\Microsoft\Windows\CurrentVersion\Themes\Personalize");
-                // Sin el valor (Windows antiguos), la barra de tareas es oscura
-                return key?.GetValue("SystemUsesLightTheme") is int value && value != 0;
-            } catch {
-                return false;
-            }
-        }
-
         private void OnUserPreferenceChanged(object sender, UserPreferenceChangedEventArgs e) {
             if (e.Category != UserPreferenceCategory.General) return;
-            bool light = IsTaskbarLight();
+            bool light = Ui.IsTaskbarLight();
             if (light == lightTaskbar) return;
 
             lightTaskbar = light;
+            ShellIcons.ApplyInBackground(light);
             Icon old = trayImage;
             trayImage = Icons.TrayIcon(SystemInformation.SmallIconSize.Width, light);
             trayIcon.Icon = trayImage;
@@ -163,7 +149,7 @@ namespace Trazo {
                 if (hotkeys.Register(settings.Hotkey)) UpdateTrayText();
                 else trayIcon.Text = "Trazo (atajo no disponible)";
             }
-            using (settingsForm = new SettingsForm(settings.Hotkey, Autostart.IsEnabled, settings, icon, hotkeys.Register, Suspend, Resume,
+            using (settingsForm = new SettingsForm(settings.Hotkey, Autostart.IsEnabled, settings, hotkeys.Register, Suspend, Resume,
                                                        CheckForUpdatesAsync)) {
                 DialogResult result = settingsForm.ShowDialog();
                 // Se ha cerrado para instalar una actualización: ya no queda nada que guardar ni atajo que recuperar
@@ -176,7 +162,6 @@ namespace Trazo {
                     settings.AddBorder = settingsForm.AddBorder;
                     settings.BorderColorValue = settingsForm.BorderColor;
                     settings.BorderWidth = settingsForm.BorderWidth;
-                    settings.ShowGuides = settingsForm.ShowGuides;
                     settings.NotifyUpdates = settingsForm.NotifyUpdates;
                     Autostart.Set(settings.StartWithWindows);
                     settings.Save();
@@ -286,7 +271,7 @@ namespace Trazo {
                 shortcutsForm.Activate();
                 return;
             }
-            shortcutsForm = new ShortcutsForm(settings.Hotkey, icon);
+            shortcutsForm = new ShortcutsForm(settings.Hotkey);
             // Abierta con Show: al cerrarla se libera sola
             shortcutsForm.FormClosed += (_, _) => {
                 shortcutsForm = null;
@@ -307,7 +292,6 @@ namespace Trazo {
             SystemEvents.UserPreferenceChanged -= OnUserPreferenceChanged;
             trayIcon.Visible = false;
             trayIcon.Dispose();
-            icon.Dispose();
             trayImage.Dispose();
             base.ExitThreadCore();
         }

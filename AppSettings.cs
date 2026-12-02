@@ -35,6 +35,9 @@ namespace Trazo {
         /// <summary>Null = sin relleno.</summary>
         [DataMember] public string? FillColor { get; set; }
 
+        /// <summary>Rectángulos y elipses sin borde (flechas, líneas y textos siguen usando StrokeColor).</summary>
+        [DataMember] public bool NoStroke { get; set; }
+
         [DataMember] public float StrokeWidth { get; set; }
 
         /// <summary>Últimos colores elegidos en el selector (#RRGGBB, el más reciente primero).</summary>
@@ -54,7 +57,12 @@ namespace Trazo {
         /// <summary>Pintar flecha: esquinas redondeadas en vez de en ángulo recto.</summary>
         [DataMember] public bool PathArrowRounded { get; set; }
 
-        /// <summary>Reglas en los bordes de la zona y guías para centrar y alinear elementos (Ctrl+R en la captura).</summary>
+        /// <summary>Color del subrayador: uno de los pastel (0-3) o el personalizado (4).</summary>
+        [DataMember] public int HighlighterColor { get; set; }
+
+        [DataMember] public string HighlighterCustomColor { get; set; } = "";
+
+        /// <summary>Guías para centrar y alinear elementos en la captura (su botón de la barra o Ctrl+R).</summary>
         [DataMember] public bool ShowGuides { get; set; }
 
         /// <summary>Botones de la barra de la captura en orden ("|" = separador); null = la barra por defecto (ver <see cref="ToolbarLayout"/>).</summary>
@@ -92,6 +100,7 @@ namespace Trazo {
             NotifiedVersion = "";
             StrokeColor = "#E61E1E";
             FillColor = null;
+            NoStroke = false;
             StrokeWidth = 3;
             RecentColors = new List<string>();
             TextFont = TextShape.DefaultFontFamily;
@@ -99,6 +108,8 @@ namespace Trazo {
             LastTool = "Arrow";
             LastArrowTool = "";
             PathArrowRounded = false;
+            HighlighterColor = 0;
+            HighlighterCustomColor = "#FFCD96";
             ShowGuides = false;
             ToolbarButtons = null;
             ToolbarHidden = null;
@@ -122,6 +133,11 @@ namespace Trazo {
         public Color? FillColorValue {
             get => ParseColor(FillColor);
             set => FillColor = value is Color c ? Ui.ToHex(c) : null;
+        }
+
+        public Color HighlighterCustomColorValue {
+            get => ParseColor(HighlighterCustomColor) ?? Color.FromArgb(255, 205, 150);
+            set => HighlighterCustomColor = Ui.ToHex(value);
         }
 
         private static Color? ParseColor(string? hex) => Ui.TryParseHex(hex, out Color c) ? c : null;

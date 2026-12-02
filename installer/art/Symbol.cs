@@ -8,24 +8,37 @@ using System.Text.RegularExpressions;
 namespace TrazoInstallerArt;
 
 /// <summary>
-/// Lee el símbolo vectorial de Trazo de assets\Trazo-simbolo.ai (la parte PDF de la página:
+/// Lee las formas vectoriales de Trazo de assets\Trazo-simbolo.ai (la parte PDF de cada página:
 /// trazados rellenos m/l/c/h con transformaciones cm). Es el mismo lector con el que se generan los iconos
-/// de la aplicación, así el logo del instalador sale de la misma fuente.
+/// y el logotipo de la aplicación, así el instalador sale de la misma fuente.
 /// </summary>
 internal static class Symbol {
 
     private static readonly Encoding Latin1 = Encoding.Latin1;
 
-    public static GraphicsPath Read(string path) {
+    /// <summary>Cada mesa de trabajo del .ai es una página: la primera es el isotipo y la segunda, el logotipo.</summary>
+    public const int IsotypePage = 0, LogotypePage = 1;
+
+    private static string ObjectBody(string text, string id) =>
+        Regex.Match(text, @"(?<!\d)" + id + @" 0 obj(.*?)endobj", RegexOptions.Singleline).Groups[1].Value;
+
+    public static GraphicsPath Read(string path, int page) {
         byte[] bytes = File.ReadAllBytes(path);
         string text = Latin1.GetString(bytes);
         if (!text.StartsWith("%PDF")) throw new InvalidDataException("El .ai no es compatible con PDF: guárdalo con 'Crear archivo compatible con PDF'.");
 
-        float pageHeight = float.Parse(Regex.Match(text, @"/MediaBox\s*\[\s*[-\d.]+\s+[-\d.]+\s+[-\d.]+\s+([-\d.]+)").Groups[1].Value, CultureInfo.InvariantCulture);
+        MatchCollection kids = Regex.Matches(Regex.Match(text, @"/Kids\s*\[([^\]]*)\]").Groups[1].Value, @"(\d+) 0 R");
+        if (page >= kids.Count) throw new InvalidDataException($"El .ai no tiene la mesa de trabajo {page + 1}.");
+        string pageDict = ObjectBody(text, kids[page].Groups[1].Value);
 
-        // Objetos de formulario (XObject /Form) por nombre: algunos programas dibujan ahí y la página solo los invoca con "/x0 Do"
+        float pageHeight = float.Parse(Regex.Match(pageDict, @"/MediaBox\s*\[\s*[-\d.]+\s+[-\d.]+\s+[-\d.]+\s+([-\d.]+)").Groups[1].Value, CultureInfo.InvariantCulture);
+
+        // Objetos de formulario (XObject /Form) por nombre: algunos programas dibujan ahí y la página solo los invoca con "/x0 Do".
+        // Cada página tiene los suyos, aunque se llamen igual
+        Match resourcesRef = Regex.Match(pageDict, @"/Resources\s+(\d+) 0 R");
+        string resources = resourcesRef.Success ? ObjectBody(text, resourcesRef.Groups[1].Value) : pageDict;
         var xobjects = new Dictionary<string, string>();
-        foreach (Match d in Regex.Matches(text, @"/XObject\s*<<(.*?)>>", RegexOptions.Singleline)) {
+        foreach (Match d in Regex.Matches(resources, @"/XObject\s*<<(.*?)>>", RegexOptions.Singleline)) {
             foreach (Match e in Regex.Matches(d.Groups[1].Value, @"/([^\s/\[\]<>()]+)\s+(\d+) 0 R")) xobjects[e.Groups[1].Value] = e.Groups[2].Value;
         }
         (string Content, Matrix Matrix)? ReadForm(string name) {
@@ -43,7 +56,9 @@ internal static class Symbol {
         }
 
         var result = new GraphicsPath(FillMode.Winding);
-        foreach (Match contents in Regex.Matches(text, @"/Contents\s+(\d+) 0 R")) {
+        // Uno o varios contenidos: "/Contents 9 0 R" o "/Contents [9 0 R 10 0 R]"
+        string contentRefs = Regex.Match(pageDict, @"/Contents\s*(\[[^\]]*\]|\d+ 0 R)").Groups[1].Value;
+        foreach (Match contents in Regex.Matches(contentRefs, @"(\d+) 0 R")) {
             AddContent(result, ReadStream(bytes, text, contents.Groups[1].Value), pageHeight, new Matrix(), ReadForm, 0);
         }
         if (result.PointCount == 0) throw new InvalidDataException("No se han encontrado formas rellenas en el .ai.");

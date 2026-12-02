@@ -12,7 +12,7 @@ namespace Trazo {
     internal sealed partial class CaptureOverlay : Form {
 
         private enum Phase { Selecting, Editing }
-        private enum Tool { Arrow, PathArrow, Line, Rectangle, Ellipse, Text, Pixelate, Picker }
+        private enum Tool { Arrow, PathArrow, Line, Highlighter, Rectangle, Ellipse, Text, Pixelate, Picker }
 
         /// <summary>Lados de la zona que se arrastran al redimensionarla (dos a la vez en las esquinas).</summary>
         [Flags]
@@ -20,8 +20,8 @@ namespace Trazo {
 
         private const int WM_DPICHANGED = 0x02E0;
         private const int MagnifierSource = 15;   // píxeles capturados alrededor del cursor
-        private const int MagnifierZoom = 8;
-        private static readonly Color Accent = Color.FromArgb(0, 150, 255);
+        /// <summary>Píxeles de la lupa por cada píxel de la pantalla: 8 al 100 %, y más con más escala para que no se vea pequeña.</summary>
+        private int MagnifierZoom => Math.Max(8, (int)Math.Round(8 * scale));
         /// <summary>Gris del borde de la barra de herramientas; también el del recuadro de selección.</summary>
         private static readonly Color EdgeGray = Color.FromArgb(85, 85, 90);
         /// <summary>Borde fino de la barra de herramientas y la lupa.</summary>
@@ -40,6 +40,8 @@ namespace Trazo {
 
         private readonly Bitmap screenshot;
         private readonly Bitmap dimmed;
+        /// <summary>La captura pixelada para la herramienta de pixelar; se crea la primera vez que se usa.</summary>
+        private Bitmap? mosaic;
         private readonly Rectangle virtualBounds;
         private readonly float scale;
         private readonly CrossCursor crossCursor;
@@ -85,6 +87,8 @@ namespace Trazo {
         /// <summary>El estilo o la herramienta han cambiado: se guarda una sola vez, al cerrar.</summary>
         private bool settingsChanged;
         private Color strokeColor;
+        /// <summary>Rectángulos y elipses sin borde; flechas, líneas y textos siguen usando <see cref="strokeColor"/>.</summary>
+        private bool noStroke;
         private Color? fillColor;
         private float strokeWidth;
         private string textFont;
@@ -109,20 +113,29 @@ namespace Trazo {
         private bool ocrRunning;
 
         private readonly ToolStrip toolbar;
+        private readonly ToolStrip guidesBar;
         private readonly Dictionary<Tool, ToolStripButton> toolButtons = new();
         // Pintar flecha: el botón activa la herramienta y su desplegable elige recto o redondeado
         private ToolStripSplitButton arrowButton = null!;
         private bool pathRounded;
         /// <summary>Última flecha elegida (normal o pintada): la que activa el botón.</summary>
         private Tool arrowTool;
+        private ToolStripButton guidesButton = null!;
         private ToolStripButton strokeButton = null!;
-        private ToolStripDropDownButton fillButton = null!;
+        private ToolStripButton fillButton = null!;
         private ToolStripDropDownButton widthButton = null!;
         // Texto: el botón activa la herramienta y su desplegable elige fuente y tamaño (submenús)
         private ToolStripSplitButton textButton = null!;
         private ToolStripMenuItem fontMenu = null!;
         private ToolStripMenuItem sizeMenu = null!;
+        // Subrayador: el botón activa la herramienta y su desplegable elige el color
+        // (los pastel de HighlighterShape.Pastels y, el último, el personalizado)
+        private ToolStripSplitButton highlighterButton = null!;
+        private SwatchRow highlighterSwatches = null!;
+        private int highlighterIndex;
+        private Color highlighterCustom;
         private Bitmap? toolbarBackdrop;
+        private Bitmap? guidesBackdrop;
         private Bitmap? magnifierCard;
         private readonly List<Font> previewFonts = new();
         private readonly int iconSize;
@@ -134,11 +147,14 @@ namespace Trazo {
             this.virtualBounds = virtualBounds;
             this.settings = settings;
             strokeColor = settings.StrokeColorValue;
+            noStroke = settings.NoStroke;
             fillColor = settings.FillColorValue;
             strokeWidth = Widths.Contains(settings.StrokeWidth) ? settings.StrokeWidth : 3;
             textFont = string.IsNullOrWhiteSpace(settings.TextFont) ? TextShape.DefaultFontFamily : settings.TextFont;
             textSize = MathUtil.Clamp(settings.TextSize, MinTextSize, MaxTextSize);
             pathRounded = settings.PathArrowRounded;
+            highlighterIndex = MathUtil.Clamp(settings.HighlighterColor, 0, HighlighterShape.Pastels.Length);
+            highlighterCustom = settings.HighlighterCustomColorValue;
             // Configuraciones anteriores no guardaban la última flecha: entonces se deduce de la última herramienta
             string lastArrow = string.IsNullOrEmpty(settings.LastArrowTool) ? settings.LastTool : settings.LastArrowTool;
             arrowTool = lastArrow == nameof(Tool.PathArrow) ? Tool.PathArrow : Tool.Arrow;
@@ -146,7 +162,7 @@ namespace Trazo {
 
             scale = DeviceDpi / 96f;
             iconSize = (int)Math.Round(20 * scale);
-            uiFont = new Font("Segoe UI", 9f);
+            uiFont = UiFont.Text(9f);
             cards = new CardStyle(scale);
             showGuides = settings.ShowGuides;
 
@@ -167,6 +183,8 @@ namespace Trazo {
             toolbar = BuildToolbar();
             ApplyToolbarLayout();
             Controls.Add(toolbar);
+            guidesBar = BuildGuidesBar();
+            Controls.Add(guidesBar);
             // Se abre con la última herramienta de dibujo usada
             SetTool(Enum.TryParse(settings.LastTool, out Tool last) && IsDrawingTool(last) ? last : Tool.Arrow);
 
@@ -184,6 +202,7 @@ namespace Trazo {
             base.OnShown(e);
             Bounds = virtualBounds;
             Activate();
+            UpdateHint();
             FadeIn();
         }
 
@@ -231,7 +250,10 @@ namespace Trazo {
                 fadeTimer.Dispose();
                 screenshot.Dispose();
                 dimmed.Dispose();
+                mosaic?.Dispose();
+                hintKeyFont?.Dispose();
                 toolbarBackdrop?.Dispose();
+                guidesBackdrop?.Dispose();
                 DisposeCustomizerImages();
                 magnifierCard?.Dispose();
                 foreach (Font f in previewFonts) f.Dispose();
@@ -246,7 +268,7 @@ namespace Trazo {
                         }
                     }
                 }
-                DisposeItems(toolbarItems.Values.Append(customizeButton));
+                DisposeItems(toolbarItems.Values.Append(customizeButton).Append(guidesButton));
                 uiFont.Dispose();
                 cards.Dispose();
             }
@@ -285,24 +307,62 @@ namespace Trazo {
 
         // ───────────────────────────── Barra de herramientas ─────────────────────────────
 
-        private ToolStrip BuildToolbar() {
-            int pad = (int)Math.Round(6 * scale);
-            var strip = new ToolStrip {
-                Dock = DockStyle.None,
-                GripStyle = ToolStripGripStyle.Hidden,
-                AutoSize = true,
-                CanOverflow = false,
-                // Fondo transparente: el renderizador pinta el efecto cristal y las esquinas redondeadas
-                BackColor = Color.Transparent,
-                Renderer = new GlassToolbarRenderer(this),
-                Font = uiFont,
-                ImageScalingSize = new Size(iconSize, iconSize),
-                Padding = new Padding(pad + 2, pad, pad, pad),
-                Visible = false,
-                Cursor = Cursors.Default,
-                // Las descripciones las pinta Trazo (CaptureOverlay.Tips.cs)
-                ShowItemToolTips = false,
+        /// <summary>Barra vacía con el aspecto de cristal de Trazo (la de herramientas y la de las guías).</summary>
+        private ToolStrip NewGlassStrip() => new() {
+            Dock = DockStyle.None,
+            GripStyle = ToolStripGripStyle.Hidden,
+            AutoSize = true,
+            CanOverflow = false,
+            // Fondo transparente: el renderizador pinta el efecto cristal y las esquinas redondeadas
+            BackColor = Color.Transparent,
+            Renderer = new GlassToolbarRenderer(this),
+            Font = uiFont,
+            ImageScalingSize = new Size(iconSize, iconSize),
+            // WinForms deja 2 px de más a la derecha de los botones: se compensan a la izquierda para que queden centrados
+            Padding = new Padding(GlassPad + 2, GlassPad, GlassPad, GlassPad),
+            Visible = false,
+            Cursor = Cursors.Default,
+            // Las descripciones las pinta Trazo (CaptureOverlay.Tips.cs)
+            ShowItemToolTips = false,
+        };
+
+        /// <summary>
+        /// Recuadro aparte, a la izquierda de la barra de herramientas, con el botón de las guías: es un ajuste de la
+        /// captura, no una herramienta, y no se puede quitar ni mover como los botones de la barra.
+        /// </summary>
+        private int GlassPad => (int)Math.Round(6 * scale);
+
+        private ToolStrip BuildGuidesBar() {
+            ToolStrip strip = NewGlassStrip();
+            guidesButton = NewIconButton("Guías (Ctrl+R)\nAl mover o redimensionar un elemento, se ajusta al centro y a los bordes\n" +
+                                         "de la zona y de los demás elementos · Alt: mover sin ajustar", GuidesIcon(), ToggleGuides);
+            AttachTip(guidesButton);
+            strip.Items.Add(guidesButton);
+            return strip;
+        }
+
+        /// <summary>Botón de icono de las barras, con su descripción (la pinta Trazo) y lo que hace al pulsarlo.</summary>
+        private ToolStripButton NewIconButton(string tip, Image? image, Action onClick) {
+            var button = new ToolStripButton {
+                DisplayStyle = ToolStripItemDisplayStyle.Image,
+                Image = image,
+                ToolTipText = tip,
+                AutoToolTip = false,
+                Padding = new Padding(S(4)),
+                Margin = new Padding(1, 0, 1, 0),
             };
+            button.Click += (_, _) => onClick();
+            return button;
+        }
+
+        /// <summary>Gris de los iconos apagados: el de las guías cuando están desactivadas.</summary>
+        private static readonly Color DimInk = Color.FromArgb(115, 115, 122);
+
+        /// <summary>El imán de las guías: blanco si están activadas y gris oscuro si no.</summary>
+        private Bitmap GuidesIcon() => Icons.Create(IconKind.Guides, iconSize, showGuides ? Icons.LightInk : DimInk);
+
+        private ToolStrip BuildToolbar() {
+            ToolStrip strip = NewGlassStrip();
 
             // Cada botón se registra con su clave; ApplyToolbarLayout los coloca en el orden del usuario
             T Add<T>(string key, T item) where T : ToolStripItem {
@@ -311,18 +371,8 @@ namespace Trazo {
                 return item;
             }
 
-            ToolStripButton IconButton(string key, IconKind kind, string tip, Action onClick) {
-                var b = new ToolStripButton {
-                    DisplayStyle = ToolStripItemDisplayStyle.Image,
-                    Image = Icons.Create(kind, iconSize, Icons.LightInk),
-                    ToolTipText = tip,
-                    AutoToolTip = false,
-                    Padding = new Padding((int)Math.Round(4 * scale)),
-                    Margin = new Padding(1, 0, 1, 0),
-                };
-                b.Click += (_, _) => onClick();
-                return Add(key, b);
-            }
+            ToolStripButton IconButton(string key, IconKind kind, string tip, Action onClick) =>
+                Add(key, NewIconButton(tip, Icons.Create(kind, iconSize, Icons.LightInk), onClick));
 
             void AddTool(Tool t, IconKind icon, string tip) => toolButtons[t] = IconButton(t.ToString(), icon, tip, () => SetTool(t));
 
@@ -364,6 +414,21 @@ namespace Trazo {
             }
             UpdateArrowButton();
             AddTool(Tool.Line, IconKind.Line, "Línea (L)\nMayús: horizontal / vertical");
+            highlighterButton = SplitTool("Highlighter", "Subrayador (H)\nA mano alzada · Mayús: recto\nH otra vez: siguiente color",
+                                          () => SetTool(Tool.Highlighter));
+            highlighterSwatches = new SwatchRow();
+            highlighterSwatches.Picked += index => {
+                // La última muestra (la del lápiz) abre el selector para elegir el color personalizado
+                if (index == HighlighterShape.Pastels.Length) {
+                    Color? c = PickWithDialog(highlighterCustom);
+                    if (c == null) return;
+                    highlighterCustom = c.Value;
+                    settings.HighlighterCustomColorValue = highlighterCustom;
+                }
+                SetHighlighterColor(index);
+            };
+            highlighterButton.DropDownItems.Add(highlighterSwatches);
+            UpdateHighlighterButton();
             textButton = SplitTool("Text", "Texto (T)\nIntro: aceptar · Mayús+Intro: nueva línea\nDoble clic en un texto seleccionado para editarlo\n" +
                                    "Desplegable: fuente y tamaño", () => SetTool(Tool.Text));
             textButton.Image = Icons.Create(IconKind.Text, iconSize, Icons.LightInk);
@@ -400,26 +465,19 @@ namespace Trazo {
                 return Add(key, b);
             }
 
-            strokeButton = new ToolStripButton {
-                DisplayStyle = ToolStripItemDisplayStyle.Image,
-                ToolTipText = "Color del borde, flecha y texto",
-                AutoToolTip = false,
-                Padding = new Padding((int)Math.Round(4 * scale)),
-                Margin = new Padding(1, 0, 1, 0),
-            };
-            strokeButton.Click += (_, _) => {
-                Color? c = PickWithDialog(strokeColor);
-                if (c != null) { strokeColor = c.Value; DrawingStyleChanged(s => s.Stroke = strokeColor); }
-            };
-            Add("Stroke", strokeButton);
+            // Borde y relleno: abren el selector de color, que también ofrece "Sin color"
+            // Su icono es la muestra del color, que se pone en UpdateSwatches
+            ToolStripButton ColorButton(string key, string tip, Action onClick) => Add(key, NewIconButton(tip, null, onClick));
 
-            fillButton = DropDown("Fill", "Color de relleno de rectángulos, elipses y texto");
-            fillButton.DropDownItems.Add("Elegir color…", null, (_, _) => {
-                Color? c = PickWithDialog(fillColor ?? Color.White);
-                if (c != null) { fillColor = c.Value; DrawingStyleChanged(SetFill); }
+            strokeButton = ColorButton("Stroke", "Color del borde, flecha y texto\nSin color: rectángulos y elipses sin borde", () => {
+                if (!PickWithDialogOrNone(noStroke ? null : strokeColor, out Color? c)) return;
+                noStroke = c == null;
+                if (c is Color color) strokeColor = color;
+                DrawingStyleChanged(SetStroke);
             });
-            fillButton.DropDownItems.Add("Sin relleno", null, (_, _) => {
-                fillColor = null;
+            fillButton = ColorButton("Fill", "Color de relleno de rectángulos, elipses y texto", () => {
+                if (!PickWithDialogOrNone(fillColor, out Color? c)) return;
+                fillColor = c;
                 DrawingStyleChanged(SetFill);
             });
 
@@ -434,9 +492,11 @@ namespace Trazo {
             }
 
             // Desplegables oscuros, como el menú de la bandeja (también los submenús de fuente y tamaño)
-            foreach (ToolStripDropDownItem dd in new ToolStripDropDownItem[] { arrowButton, textButton, fontMenu, sizeMenu, fillButton, widthButton }) {
+            foreach (ToolStripDropDownItem dd in new ToolStripDropDownItem[] { arrowButton, highlighterButton, textButton, fontMenu, sizeMenu, widthButton }) {
                 DarkMenu.Style(dd);
             }
+            // El del subrayador solo lleva la fila de muestras: sin la columna de los iconos
+            ((ToolStripDropDownMenu)highlighterButton.DropDown).ShowImageMargin = false;
 
             AddTool(Tool.Pixelate, IconKind.Pixelate, "Pixelar (P)\nOculta lo que hay debajo de la zona");
             AddTool(Tool.Picker, IconKind.Picker, "Cuentagotas (I)\nCopia el color de un píxel");
@@ -466,7 +526,15 @@ namespace Trazo {
         }
 
         private void SetFill(Shape s) {
-            if (s is not SegmentShape and not PixelateShape and not PathArrowShape) s.Fill = fillColor;
+            if (s is not SegmentShape and not PixelateShape and not PathArrowShape and not HighlighterShape) s.Fill = fillColor;
+        }
+
+        /// <summary>Color de borde de un elemento: los rectángulos y elipses pueden ir sin borde; el resto, siempre con color.</summary>
+        private Color StrokeFor(Shape s) => noStroke && s is RectangleShape or EllipseShape ? Color.Transparent : strokeColor;
+
+        private void SetStroke(Shape s) {
+            // Los subrayados tienen sus propios colores, en su desplegable, y el pixelado no tiene borde
+            if (s is not HighlighterShape and not PixelateShape) s.Stroke = StrokeFor(s);
         }
 
         /// <summary>Pintar flecha en recto o redondeado; también cambia la flecha pintada que esté seleccionada.</summary>
@@ -481,13 +549,38 @@ namespace Trazo {
             if (tool != Tool.PathArrow) SetTool(Tool.PathArrow);
         }
 
+        private Color HighlighterColor => highlighterIndex < HighlighterShape.Pastels.Length
+            ? HighlighterShape.Pastels[highlighterIndex]
+            : highlighterCustom;
+
+        /// <summary>Color del subrayador (índice de los pastel o, el último, el personalizado); también recolorea el subrayado seleccionado.</summary>
+        private void SetHighlighterColor(int index) {
+            highlighterIndex = index;
+            if (selected is HighlighterShape) ApplyStyleToSelected(s => s.Stroke = HighlighterColor);
+            if (settings.HighlighterColor != index) {
+                settings.HighlighterColor = index;
+                settingsChanged = true;
+            }
+            UpdateHighlighterButton();
+            if (tool != Tool.Highlighter) SetTool(Tool.Highlighter);
+        }
+
+        /// <summary>El icono del botón lleva el color elegido, que queda marcado en el desplegable.</summary>
+        private void UpdateHighlighterButton() {
+            highlighterButton.Image?.Dispose();
+            highlighterButton.Image = Icons.Highlighter(HighlighterColor, iconSize, Icons.LightInk);
+            highlighterSwatches.SetColors(HighlighterShape.Pastels.Append(highlighterCustom).ToArray(), highlighterIndex);
+        }
+
         private enum ArrowMode { Simple, Straight, Rounded }
 
         private ArrowMode CurrentArrowMode => arrowTool == Tool.Arrow ? ArrowMode.Simple : pathRounded ? ArrowMode.Rounded : ArrowMode.Straight;
 
         /// <summary>Si la herramienta de un botón con desplegable (flechas o texto) es la elegida.</summary>
         private bool IsActive(ToolStripSplitButton button) =>
-            button == arrowButton ? tool is Tool.Arrow or Tool.PathArrow : button == textButton && tool == Tool.Text;
+            button == arrowButton ? tool is Tool.Arrow or Tool.PathArrow
+            : button == highlighterButton ? tool == Tool.Highlighter
+            : button == textButton && tool == Tool.Text;
 
         /// <summary>El icono del botón de flechas es el de la última flecha usada, que queda marcada en el desplegable.</summary>
         private void UpdateArrowButton() {
@@ -554,7 +647,7 @@ namespace Trazo {
 
         private void UpdateSwatches() {
             strokeButton.Image?.Dispose();
-            strokeButton.Image = Icons.Stroke(strokeColor, iconSize);
+            strokeButton.Image = Icons.Stroke(noStroke ? null : strokeColor, iconSize);
             fillButton.Image?.Dispose();
             fillButton.Image = Icons.Fill(fillColor, iconSize);
             widthButton.Image?.Dispose();
@@ -573,6 +666,7 @@ namespace Trazo {
             UpdateSwatches();
             UpdateTextControls();
             settings.StrokeColorValue = strokeColor;
+            settings.NoStroke = noStroke;
             settings.FillColorValue = fillColor;
             settings.StrokeWidth = strokeWidth;
             settings.TextFont = textFont;
@@ -587,8 +681,16 @@ namespace Trazo {
             return picked;
         }
 
+        /// <summary>Selector con la muestra "Sin color". False si se cancela; <paramref name="picked"/> es null si se elige sin color.</summary>
+        private bool PickWithDialogOrNone(Color? current, out Color? picked) {
+            settings.RecentColors ??= new List<string>();
+            bool accepted = ColorPicker.PickOrNone(this, current, settings.RecentColors, out picked);
+            if (accepted) settingsChanged = true;
+            return accepted;
+        }
+
         /// <summary>Herramientas que se recuerdan entre capturas; el cuentagotas y Pixelar, no.</summary>
-        private static bool IsDrawingTool(Tool t) => t is Tool.Arrow or Tool.PathArrow or Tool.Line or Tool.Rectangle or Tool.Ellipse or Tool.Text;
+        private static bool IsDrawingTool(Tool t) => t is Tool.Arrow or Tool.PathArrow or Tool.Line or Tool.Highlighter or Tool.Rectangle or Tool.Ellipse or Tool.Text;
 
         private void SetTool(Tool t) {
             CommitText();
@@ -609,6 +711,7 @@ namespace Trazo {
             }
             // El botón partido no tiene estado marcado: el renderizador lo resalta según la herramienta
             arrowButton.Invalidate();
+            highlighterButton.Invalidate();
             textButton.Invalidate();
             if (IsDrawingTool(t) && settings.LastTool != t.ToString()) {
                 settings.LastTool = t.ToString();
@@ -629,9 +732,38 @@ namespace Trazo {
         };
 
         private void PositionToolbar() {
-            toolbar.Bounds = ToolbarBounds(toolbar.PreferredSize);
+            (toolbar.Bounds, guidesBar.Bounds) = ToolbarsBounds();
             toolbarBackdrop?.Dispose();
             toolbarBackdrop = CreateBlurredBackdrop(toolbar.Bounds);
+            guidesBackdrop?.Dispose();
+            guidesBackdrop = CreateBlurredBackdrop(guidesBar.Bounds);
+        }
+
+        /// <summary>Las dos barras se muestran y ocultan a la vez.</summary>
+        private bool ToolbarsVisible {
+            set {
+                toolbar.Visible = value;
+                guidesBar.Visible = value;
+            }
+        }
+
+        /// <summary>
+        /// El recuadro de las guías y, a su derecha con un hueco, la barra de herramientas: se colocan como un solo bloque
+        /// (debajo de la zona y alineado a su derecha, o encima si no cabe).
+        /// </summary>
+        private (Rectangle toolbar, Rectangle guides) ToolbarsBounds() {
+            Size main = toolbar.PreferredSize, side = guidesBar.PreferredSize;
+            Rectangle all = ToolbarBounds(new Size(side.Width + ToolbarGap + main.Width, Math.Max(main.Height, side.Height)));
+            var bar = new Rectangle(all.Right - main.Width, all.Y, main.Width, main.Height);
+            return (bar, GuidesBoxLeftOf(bar));
+        }
+
+        private int ToolbarGap => (int)Math.Round(8 * scale);
+
+        /// <summary>Sitio del recuadro de las guías junto a una barra en esa posición (también mientras se anima el modo edición).</summary>
+        private Rectangle GuidesBoxLeftOf(Rectangle bar) {
+            Size side = guidesBar.PreferredSize;
+            return new Rectangle(bar.X - ToolbarGap - side.Width, bar.Y, side.Width, side.Height);
         }
 
         /// <summary>Sitio de una barra de ese tamaño: debajo de la zona y alineada a su derecha, o encima si no cabe.</summary>
@@ -705,9 +837,9 @@ namespace Trazo {
 
         protected override void OnInvalidated(InvalidateEventArgs e) {
             base.OnInvalidated(e);
-            // La barra pinta lo que tiene detrás (esquinas transparentes): se repinta si eso cambia
-            if (toolbar is { Visible: true } && e.InvalidRect.IntersectsWith(toolbar.Bounds)) {
-                toolbar.Invalidate();
+            // Las barras pintan lo que tienen detrás (esquinas transparentes): se repintan si eso cambia
+            foreach (ToolStrip bar in new[] { toolbar, guidesBar }) {
+                if (bar is { Visible: true } && e.InvalidRect.IntersectsWith(bar.Bounds)) bar.Invalidate();
             }
         }
 
@@ -726,7 +858,8 @@ namespace Trazo {
 
             protected override void OnRenderToolStripBackground(ToolStripRenderEventArgs e) {
                 using var edge = new Pen(GlassEdge, 1f);
-                owner.DrawGlass(e.Graphics, new Rectangle(Point.Empty, e.ToolStrip.Size), owner.toolbarBackdrop, 205, edge);
+                owner.DrawGlass(e.Graphics, new Rectangle(Point.Empty, e.ToolStrip.Size),
+                    e.ToolStrip == owner.guidesBar ? owner.guidesBackdrop : owner.toolbarBackdrop, 205, edge);
             }
 
             protected override void OnRenderToolStripBorder(ToolStripRenderEventArgs e) {
@@ -808,30 +941,27 @@ namespace Trazo {
                 g.TextRenderingHint = TextRenderingHint.AntiAlias;
                 GraphicsState state = g.Save();
                 g.SetClip(selection);
-                foreach (Shape s in shapes) s.Draw(g);
-                drawing?.Draw(g);
+                // Solo las figuras que tocan la parte que se repinta (con la que se está dibujando en su sitio)
+                foreach (Shape s in PaintOrder(drawing == null ? shapes : shapes.Append(drawing))) {
+                    if (s.Bounds.IntersectsWith(clip)) s.Draw(g);
+                }
                 editingText?.Draw(g);
                 DrawGuides(g);
-                if (ShowRulers) DrawRulers(g, insidePass: true);
                 g.Restore(state);
 
-                if (editingText != null && textEditor != null) DrawTextEditing(g, editingText, textEditor.SelectionStart);
-
-                // Los textos se marcan con un recuadro; flechas y figuras, con sus tiradores (encima de los de la zona)
-                if (selected is TextShape) {
-                    using var dash = new Pen(Accent, 1) { DashStyle = DashStyle.Dash };
-                    g.DrawRectangle(dash, selected.Bounds);
-                }
+                if (editingText != null && textEditor != null) DrawCaret(g, editingText, textEditor.SelectionStart);
 
                 DrawSelectionFrame(g);
-                if (ShowRulers) DrawRulers(g, insidePass: false);
 
-                if (phase == Phase.Editing) DrawHandles(g);
+                if (phase == Phase.Editing) DrawSelectionHandles(g);
                 DrawMoveHandle(g);
-                DrawHandles(g, ShapeHandlePoints(selected));
+                // Lo seleccionado o el texto que se escribe, encima de los tiradores de la zona
+                DrawShapeHandles(g, HandleTarget);
                 if (phase == Phase.Selecting || resizing != Edge.None) DrawSizeLabel(g);
             }
 
+            // La lupa del cuentagotas pasa por encima del recordatorio
+            if (!hintRect.IsEmpty) DrawHint(g);
             if (ShowMagnifier) DrawMagnifier(g);
             if (ocrText != null) DrawOcrPreview(g);
             if (status != null) DrawStatus(g);
@@ -897,7 +1027,7 @@ namespace Trazo {
 
         private Rectangle MagnifierRect(Point p) {
             int size = MagnifierSource * MagnifierZoom;
-            var r = new Rectangle(p.X + 20, p.Y + 20, size, size + 22);
+            var r = new Rectangle(p.X + 20, p.Y + 20, size, size + MagnifierLabelHeight);
             Rectangle area = ScreenAreaFor(new Rectangle(p, new Size(1, 1)));
             if (r.Right > area.Right) r.X = p.X - 20 - r.Width;
             if (r.Bottom > area.Bottom) r.Y = p.Y - 20 - r.Height;
@@ -907,12 +1037,15 @@ namespace Trazo {
 
         private int MagnifierRadius => (int)Math.Round(8 * scale);
 
+        /// <summary>Pie de la lupa, con el código del color.</summary>
+        private int MagnifierLabelHeight => TextRenderer.MeasureText("0", cards.Label).Height + S(8);
+
         private void DrawMagnifier(Graphics g) {
             if (!ClientRectangle.Contains(mouse)) return;
             Rectangle outer = MagnifierRect(mouse);
             int size = MagnifierSource * MagnifierZoom;
-            const int LabelHeight = 22;
-            var card = new Rectangle(outer.X + 2, outer.Y + 2, size, size + LabelHeight);
+            int labelHeight = MagnifierLabelHeight;
+            var card = new Rectangle(outer.X + 2, outer.Y + 2, size, size + labelHeight);
             var src = new Rectangle(mouse.X - MagnifierSource / 2, mouse.Y - MagnifierSource / 2, MagnifierSource, MagnifierSource);
 
             int radius = MagnifierRadius;
@@ -930,9 +1063,8 @@ namespace Trazo {
                     MagnifierZoom, MagnifierZoom);
                 cg.DrawRectangle(Pens.White, center);
 
-                TextRenderer.DrawText(cg, $"{Ui.ToHex(PixelAt(mouse))}   {mouse.X + virtualBounds.X}, {mouse.Y + virtualBounds.Y}",
-                    cards.Label, new Rectangle(0, size, size, LabelHeight), Color.White, Color.Black,
-                    TextFormatFlags.HorizontalCenter | TextFormatFlags.VerticalCenter);
+                TextRenderer.DrawText(cg, Ui.ToHex(PixelAt(mouse)), cards.Label, new Rectangle(0, size, size, labelHeight),
+                    Color.White, Color.Black, TextFormatFlags.HorizontalCenter | TextFormatFlags.VerticalCenter | TextFormatFlags.NoPadding);
             }
 
             using var texture = new TextureBrush(magnifierCard);
@@ -954,14 +1086,14 @@ namespace Trazo {
         /// y la pantalla oscurecida fuera de ella.
         /// </summary>
         private Color EdgeColorUnder(Rectangle area) {
-            const int Step = 6;
+            // Unos 20 × 20 puntos bastan, sea cual sea el tamaño (se repite con cada movimiento del ratón)
+            int stepX = Math.Max(4, area.Width / 20), stepY = Math.Max(4, area.Height / 20);
             double total = 0;
             int count = 0;
-            for (int y = area.Top; y < area.Bottom; y += Step) {
-                for (int x = area.Left; x < area.Right; x += Step) {
+            for (int y = area.Top; y < area.Bottom; y += stepY) {
+                for (int x = area.Left; x < area.Right; x += stepX) {
                     if (x < 0 || y < 0 || x >= screenshot.Width || y >= screenshot.Height) continue;
-                    Color c = (selection.Contains(x, y) ? screenshot : dimmed).GetPixel(x, y);
-                    total += c.R * 0.299 + c.G * 0.587 + c.B * 0.114;
+                    total += Ui.Luma((selection.Contains(x, y) ? screenshot : dimmed).GetPixel(x, y));
                     count++;
                 }
             }
@@ -996,27 +1128,24 @@ namespace Trazo {
         private void InvalidateShape(Shape s, Rectangle? before = null) {
             Rectangle r = s.Bounds;
             if (before is Rectangle b) r = Rectangle.Union(r, b);
-            // Incluye los tiradores, que sobresalen del contorno
-            r.Inflate(HandleSize + 2, HandleSize + 2);
+            // Incluye el marco y los tiradores, que sobresalen del contorno
+            int margin = HandleSize + S(4) + 2;
+            r.Inflate(margin, margin);
             Invalidate(r);
         }
 
-        // ───────────────────────────── Reglas y guías ─────────────────────────────
+        // ───────────────────────────── Guías ─────────────────────────────
 
         private static readonly Color GuideColor = Color.FromArgb(255, 60, 170);
-        private static readonly Color RulerBack = Color.FromArgb(200, 24, 24, 26);
 
-        /// <summary>Reglas y guías activadas (Ctrl+R o la configuración).</summary>
+        /// <summary>Guías de alineación activadas (su botón de la barra o Ctrl+R); se recuerda entre capturas.</summary>
         private bool showGuides;
         /// <summary>Guías que se ven mientras se arrastra: posiciones X de las verticales e Y de las horizontales.</summary>
         private readonly List<int> guideXs = new(), guideYs = new();
         /// <summary>Líneas a las que se ajusta el arrastre en curso; se calculan una vez por arrastre.</summary>
         private (Shape? exclude, int[] xs, int[] ys)? snapTargets;
 
-        private int RulerSize => (int)Math.Round(9 * scale);
         private int SnapDistance => (int)Math.Round(6 * scale);
-
-        private bool ShowRulers => showGuides && phase == Phase.Editing && selection.Width > RulerSize * 3 && selection.Height > RulerSize * 3;
 
         /// <summary>Con Alt pulsado se mueve y dibuja libremente, sin ajustarse a las guías.</summary>
         private bool SnapEnabled => showGuides && phase == Phase.Editing && (ModifierKeys & Keys.Alt) == 0;
@@ -1027,17 +1156,17 @@ namespace Trazo {
                 settings.ShowGuides = showGuides;
                 settingsChanged = true;
             }
+            guidesButton.Image?.Dispose();
+            guidesButton.Image = GuidesIcon();
             SetGuides(null, null);
-            if (!selection.IsEmpty) InvalidateSelectionChange(selection, selection);
-            ShowStatus(showGuides ? "Reglas y guías activadas · Alt: mover sin ajustar" : "Reglas y guías desactivadas");
+            ShowStatus(showGuides ? "Guías activadas · Alt: mover sin ajustar" : "Guías desactivadas");
         }
 
         /// <summary>Rectángulo con el que se alinea un elemento: su contorno sin el margen del trazo.</summary>
         private static Rectangle AlignBox(Shape s) => s switch {
             BoxShape box => box.Rect,
             SegmentShape segment => MathUtil.Normalize(segment.Start, segment.End),
-            PathArrowShape path => Rectangle.FromLTRB(path.Points.Min(p => p.X), path.Points.Min(p => p.Y),
-                                                      path.Points.Max(p => p.X), path.Points.Max(p => p.Y)),
+            PolylineShape line => MathUtil.BoundingBox(line.Points),
             _ => s.Bounds,
         };
 
@@ -1159,87 +1288,6 @@ namespace Trazo {
             g.SmoothingMode = SmoothingMode.AntiAlias;
         }
 
-        /// <summary>
-        /// Reglas de arriba y de la izquierda. Cada una va por fuera de la zona si cabe en su monitor;
-        /// si no (por ejemplo, con la pantalla completa), por dentro.
-        /// </summary>
-        private (Rectangle top, bool topInside, Rectangle left, bool leftInside) RulerLayout() {
-            int size = RulerSize;
-            var monitorRect = selection;
-            monitorRect.Offset(virtualBounds.Location);
-            Rectangle monitor = System.Windows.Forms.Screen.FromRectangle(monitorRect).Bounds;
-            monitor.Offset(-virtualBounds.X, -virtualBounds.Y);
-
-            bool topInside = selection.Top - size < monitor.Top;
-            bool leftInside = selection.Left - size < monitor.Left;
-            Rectangle top = new(selection.X, topInside ? selection.Y : selection.Y - size, selection.Width, size);
-            Rectangle left = new(leftInside ? selection.X : selection.X - size, selection.Y, size, selection.Height);
-            // Las dos por dentro se cruzan en la esquina: se la queda la de arriba
-            if (topInside && leftInside) left = Rectangle.FromLTRB(left.Left, top.Bottom, left.Right, left.Bottom);
-            return (top, topInside, left, leftInside);
-        }
-
-        /// <summary>Repinta el trozo de las reglas entre esas coordenadas (horizontal en la de arriba, vertical en la de la izquierda).</summary>
-        private void InvalidateRulerSpan(int x0, int x1, int y0, int y1) {
-            if (!ShowRulers) return;
-            var (top, _, left, _) = RulerLayout();
-            Rectangle t = Rectangle.Intersect(Rectangle.FromLTRB(x0, top.Top, x1, top.Bottom), top);
-            Rectangle l = Rectangle.Intersect(Rectangle.FromLTRB(left.Left, y0, left.Right, y1), left);
-            if (!t.IsEmpty) Invalidate(t);
-            if (!l.IsEmpty) Invalidate(l);
-        }
-
-        /// <summary>
-        /// Reglas en los bordes superior e izquierdo de la zona, con marcas cada 10 px desde su esquina
-        /// y la posición del ratón. Se pintan en dos pasadas: las de dentro antes del borde de la zona
-        /// (para respetar sus esquinas redondeadas) y las de fuera después.
-        /// </summary>
-        private void DrawRulers(Graphics g, bool insidePass) {
-            var (top, topInside, left, leftInside) = RulerLayout();
-            bool drawTop = topInside == insidePass, drawLeft = leftInside == insidePass;
-            if (!drawTop && !drawLeft) return;
-
-            int size = RulerSize;
-            // Con las dos por dentro, la de la izquierda tapa el principio de la de arriba
-            int firstX = topInside && leftInside ? left.Right : selection.X;
-            g.SmoothingMode = SmoothingMode.None;
-            using (var back = new SolidBrush(RulerBack)) {
-                if (drawTop) g.FillRectangle(back, top);
-                if (drawLeft) g.FillRectangle(back, left);
-            }
-
-            // Marcas cada 10 px, más largas cada 50 y cada 100, pegadas al lado de la regla que da a la captura
-            using var tick = new Pen(Color.FromArgb(130, 255, 255, 255), 1);
-            int TickLength(int i) => i % 100 == 0 ? size * 8 / 10 : i % 50 == 0 ? size / 2 : Math.Max(2, size * 3 / 10);
-            if (drawTop) {
-                for (int i = 10; i < selection.Width; i += 10) {
-                    int x = selection.X + i;
-                    if (x < firstX) continue;
-                    g.DrawLine(tick, x, top.Bottom - TickLength(i), x, top.Bottom - 1);
-                }
-            }
-            if (drawLeft) {
-                for (int i = 10; i < selection.Height; i += 10) {
-                    int y = selection.Y + i;
-                    if (y < left.Top) continue;
-                    g.DrawLine(tick, left.Right - TickLength(i), y, left.Right - 1, y);
-                }
-            }
-
-            // Por dentro, una línea separa la regla de la captura; por fuera ya está el borde de la zona
-            using (var edge = new Pen(GlassEdge, 1)) {
-                if (drawTop && topInside) g.DrawLine(edge, firstX, top.Bottom - 1, top.Right - 1, top.Bottom - 1);
-                if (drawLeft && leftInside) g.DrawLine(edge, left.Right - 1, left.Top, left.Right - 1, left.Bottom - 1);
-            }
-
-            // Posición del ratón
-            if (selection.Contains(mouse)) {
-                using var cursor = new Pen(Accent, 1);
-                if (drawTop && mouse.X >= firstX) g.DrawLine(cursor, mouse.X, top.Top, mouse.X, top.Bottom - 1);
-                if (drawLeft && mouse.Y >= left.Top) g.DrawLine(cursor, left.Left, mouse.Y, left.Right - 1, mouse.Y);
-            }
-        }
-
         // ───────────────────────────── Vista previa del OCR ─────────────────────────────
 
         private void ShowOcrPreview(string text) {
@@ -1264,17 +1312,21 @@ namespace Trazo {
             if (customizing) { CustomizeMouseDown(e); return; }
 
             if (textEditor != null) {
-                CommitText();
+                // Los tiradores de la caja cambian su ancho sin dejar de escribir; cualquier otro clic termina el texto
+                Edge textHandle = e.Button == MouseButtons.Left ? ShapeHandleAt(e.Location) : Edge.None;
+                if (textHandle != Edge.None) StartShapeResize(textHandle, e.Location);
+                else CommitText();
                 return;
             }
 
             if (phase == Phase.Selecting) {
                 // Con el botón derecho la zona se pasa directamente al lector de texto;
-                // un clic derecho sin arrastrar sigue cerrando la captura (al soltarlo)
+                // un clic derecho sin arrastrar explica cómo hacerlo (al soltarlo)
                 // Mientras se lee el texto de un arrastre con el botón derecho no se empieza otra zona
                 if (!ocrRunning && selectStart == null && e.Button is MouseButtons.Left or MouseButtons.Right) {
                     selectStart = e.Location;
                     selectButton = e.Button;
+                    UpdateHint();
                 }
                 return;
             }
@@ -1286,10 +1338,7 @@ namespace Trazo {
             // Botón de mover: se arrastra la zona entera
             if (OnMoveHandle(e.Location)) {
                 movingSelection = true;
-                resizeOrigin = selection;
-                resizeStart = e.Location;
-                toolbar.Visible = false;
-                InvalidateSelectionChange(selection, selection);
+                StartSelectionDrag(e.Location);
                 return;
             }
 
@@ -1304,10 +1353,7 @@ namespace Trazo {
             Edge edge = EdgeAt(e.Location);
             if (edge != Edge.None) {
                 resizing = edge;
-                resizeOrigin = selection;
-                resizeStart = e.Location;
-                toolbar.Visible = false;
-                InvalidateSelectionChange(selection, selection);
+                StartSelectionDrag(e.Location);
                 return;
             }
 
@@ -1341,16 +1387,22 @@ namespace Trazo {
                     drawing = new LineShape { Start = start, End = start, Stroke = strokeColor, Width = strokeWidth };
                     break;
 
+                case Tool.Highlighter:
+                    drawing = new HighlighterShape(screenshot, start) { Stroke = HighlighterColor, Width = strokeWidth };
+                    break;
+
                 case Tool.Pixelate:
-                    drawing = new PixelateShape(screenshot) { Start = start, End = start };
+                    drawing = new PixelateShape(mosaic ??= PixelateShape.CreateMosaic(screenshot)) { Start = start, End = start };
                     break;
 
                 case Tool.Rectangle:
-                    drawing = new RectangleShape { Start = start, End = start, Stroke = strokeColor, Fill = fillColor, Width = strokeWidth };
+                    drawing = new RectangleShape { Start = start, End = start, Fill = fillColor, Width = strokeWidth };
+                    drawing.Stroke = StrokeFor(drawing);
                     break;
 
                 case Tool.Ellipse:
-                    drawing = new EllipseShape { Start = start, End = start, Stroke = strokeColor, Fill = fillColor, Width = strokeWidth };
+                    drawing = new EllipseShape { Start = start, End = start, Fill = fillColor, Width = strokeWidth };
+                    drawing.Stroke = StrokeFor(drawing);
                     break;
 
                 case Tool.Text:
@@ -1494,6 +1546,14 @@ namespace Trazo {
             UpdateTextControls();
         }
 
+        /// <summary>Empieza a mover o redimensionar la zona: la barra se esconde hasta soltar.</summary>
+        private void StartSelectionDrag(Point p) {
+            resizeOrigin = selection;
+            resizeStart = p;
+            ToolbarsVisible = false;
+            InvalidateSelectionChange(selection, selection);
+        }
+
         protected override void OnMouseMove(MouseEventArgs e) {
             base.OnMouseMove(e);
             if (customizing) { CustomizeMouseMove(e); return; }
@@ -1502,14 +1562,10 @@ namespace Trazo {
                 Invalidate(MagnifierRect(mouse));
                 Invalidate(MagnifierRect(e.Location));
             }
-            // Marca de la posición del ratón en las reglas
-            if (ShowRulers && e.Location != mouse) {
-                InvalidateRulerSpan(mouse.X - 1, mouse.X + 2, mouse.Y - 1, mouse.Y + 2);
-                InvalidateRulerSpan(e.X - 1, e.X + 2, e.Y - 1, e.Y + 2);
-            }
             mouse = e.Location;
 
             if (phase == Phase.Selecting) {
+                UpdateHint();
                 if (selectStart is Point start) {
                     Rectangle old = selection;
                     selection = Rectangle.Intersect(MathUtil.Normalize(start, e.Location), ClientRectangle);
@@ -1552,6 +1608,10 @@ namespace Trazo {
                     case PathArrowShape path:
                         path.AddPoint(p, axisOnly: shift);
                         break;
+                    case HighlighterShape highlight:
+                        // A mano alzada; con Mayús, recto en horizontal o vertical
+                        highlight.AddPoint(p, shift ? ConstrainAxis(highlight.Start, p) : null);
+                        break;
                 }
                 InvalidateShape(drawing, before);
             } else if (moving && selected != null) {
@@ -1569,6 +1629,9 @@ namespace Trazo {
                     : edge != Edge.None ? EdgeCursor(edge)
                     : tool != Tool.Picker && selected != null && selected.HitTest(e.Location) ? Cursors.SizeAll
                     : ToolCursor;
+            } else {
+                Edge handle = ShapeHandleAt(e.Location);
+                Cursor = handle != Edge.None ? ShapeHandleCursor(handle) : ToolCursor;
             }
         }
 
@@ -1581,7 +1644,12 @@ namespace Trazo {
                 selectStart = null;
                 if (selectButton == MouseButtons.Right) {
                     if (selection.Width < 4 || selection.Height < 4) {
-                        Close();
+                        // Un clic derecho sin arrastrar no basta para leer el texto: se explica cómo hacerlo
+                        Rectangle old = selection;
+                        selection = Rectangle.Empty;
+                        InvalidateSelectionChange(old, selection);
+                        ShowStatus("Arrastra con el clic derecho para elegir la zona cuyo texto quieres leer");
+                        UpdateHint();
                         return;
                     }
                     RecognizeAndClose();
@@ -1610,21 +1678,15 @@ namespace Trazo {
                 // Quita la etiqueta de tamaño y vuelve a colocar la barra y el botón de mover junto a la nueva zona
                 InvalidateSelectionChange(selection, selection);
                 PositionToolbar();
-                toolbar.Visible = true;
+                ToolbarsVisible = true;
                 PlaceMoveHandle();
                 return;
             }
 
             if (drawing != null) {
                 Rectangle b = drawing.Bounds;
-                bool tooSmall = drawing switch {
-                    BoxShape box => box.Rect.Width < 3 || box.Rect.Height < 3,
-                    SegmentShape segment => MathUtil.Distance(segment.Start, segment.End) < 5,
-                    PathArrowShape path => path.TooSmall,
-                    _ => false,
-                };
-                (drawing as PathArrowShape)?.Finish();
-                if (!tooSmall) {
+                drawing.Finish();
+                if (!drawing.TooSmall) {
                     PushUndo();
                     shapes.Add(drawing);
                     // Queda seleccionado para moverlo o ajustarlo sin tener que hacer doble clic
@@ -1644,10 +1706,11 @@ namespace Trazo {
 
         private void EnterEditing() {
             phase = Phase.Editing;
+            UpdateHint();
             Cursor = ToolCursor;
             UpdateTextControls();
             PositionToolbar();
-            toolbar.Visible = true;
+            ToolbarsVisible = true;
             PlaceMoveHandle();
             Invalidate();
         }
@@ -1660,8 +1723,8 @@ namespace Trazo {
                 if (sel.IsEmpty) return sel;
                 Rectangle d = Rectangle.Union(sel, SizeLabelRect(sel));
                 if (phase == Phase.Editing) d = Rectangle.Union(d, MoveHandleRect(sel, moveCorner, moveInside));
-                // Incluye los tiradores y las reglas que van por fuera de la zona
-                int margin = Math.Max(HandleSize, RulerSize) + 2;
+                // Incluye los tiradores, que sobresalen de la zona
+                int margin = HandleSize + 2;
                 d.Inflate(margin, margin);
                 return d;
             }
@@ -1696,7 +1759,7 @@ namespace Trazo {
         private void PlaceMoveHandle() {
             Invalidate(MoveHandleBounds);
             Rectangle area = ScreenAreaFor(selection);
-            Rectangle bar = toolbar.Bounds;
+            Rectangle bar = Rectangle.Union(toolbar.Bounds, guidesBar.Bounds);
             bar.Inflate(4, 4);
             (moveCorner, moveInside) = (0, true);
             bool found = false;
@@ -1758,23 +1821,139 @@ namespace Trazo {
             yield return (new Point(r.X, cy), Edge.Left);
         }
 
-        private void DrawHandles(Graphics g) => DrawHandles(g, HandlePoints(selection).Select(h => h.point));
+        /// <summary>
+        /// Tiradores de la zona: escuadras en las esquinas (siguiendo su curva) y barras cortas en el centro de los lados,
+        /// finas y blancas sobre una sombra suave para que se vean también sobre fondos claros. Se acortan en zonas pequeñas.
+        /// </summary>
+        private void DrawSelectionHandles(Graphics g) {
+            var r = new RectangleF(selection.X + 0.5f, selection.Y + 0.5f, selection.Width - 1, selection.Height - 1);
+            float length = Math.Min(16 * scale, Math.Min(r.Width, r.Height) / 4);
+            float radius = Math.Min(SelectionRadius, length / 2), d = radius * 2;
+            float cx = r.X + r.Width / 2, cy = r.Y + r.Height / 2;
 
-        private void DrawHandles(Graphics g, IEnumerable<Point> points) {
-            float size = HandleSize + 1;
+            using var path = new GraphicsPath();
+            void Corner(float x, float y, int sx, int sy, float startAngle) {
+                // Del lado vertical al horizontal, pasando por el arco de la esquina
+                path.StartFigure();
+                path.AddLine(x, y + sy * length, x, y + sy * radius);
+                if (radius > 0) path.AddArc(sx > 0 ? x : x - d, sy > 0 ? y : y - d, d, d, startAngle, sx * sy > 0 ? 90 : -90);
+                path.AddLine(x + sx * radius, y, x + sx * length, y);
+            }
+            Corner(r.Left, r.Top, 1, 1, 180);
+            Corner(r.Right, r.Top, -1, 1, 0);
+            Corner(r.Right, r.Bottom, -1, -1, 0);
+            Corner(r.Left, r.Bottom, 1, -1, 180);
+            foreach ((PointF a, PointF b) in new[] {
+                (new PointF(cx - length / 2, r.Top), new PointF(cx + length / 2, r.Top)),
+                (new PointF(cx - length / 2, r.Bottom), new PointF(cx + length / 2, r.Bottom)),
+                (new PointF(r.Left, cy - length / 2), new PointF(r.Left, cy + length / 2)),
+                (new PointF(r.Right, cy - length / 2), new PointF(r.Right, cy + length / 2)),
+            }) {
+                path.StartFigure();
+                path.AddLine(a, b);
+            }
+
             g.SmoothingMode = SmoothingMode.AntiAlias;
+            float width = 3 * scale;
+            using var shadow = new Pen(Color.FromArgb(65, 0, 0, 0), width + 2) { StartCap = LineCap.Round, EndCap = LineCap.Round, LineJoin = LineJoin.Round };
+            using var bar = new Pen(Color.FromArgb(235, 255, 255, 255), width) { StartCap = LineCap.Round, EndCap = LineCap.Round, LineJoin = LineJoin.Round };
+            g.DrawPath(shadow, path);
+            g.DrawPath(bar, path);
+        }
+
+        // ───────────────────────────── Tiradores del elemento seleccionado ─────────────────────────────
+
+        /// <summary>
+        /// Marco del elemento seleccionado, si lo lleva: en rectángulos, elipses y pixelados, un poco por fuera
+        /// del trazo para no taparlo; en textos, justo alrededor de la caja.
+        /// </summary>
+        private Rectangle? SelectedFrame(Shape? shape) {
+            switch (shape) {
+                case BoxShape box:
+                    float stroke = box is PixelateShape ? 0 : box.Width;
+                    int gap = (int)Math.Ceiling(stroke / 2) + S(6);
+                    return Rectangle.Inflate(box.Rect, gap, gap);
+                case TextShape text:
+                    return Rectangle.Inflate(text.Bounds, S(2), S(2));
+                default:
+                    return null;
+            }
+        }
+
+        /// <summary>
+        /// Tiradores del marco y los lados que mueven: las esquinas en las figuras; en los textos, el centro de los
+        /// lados izquierdo y derecho, porque solo se cambia el ancho de la caja (las líneas se reparten solas).
+        /// </summary>
+        private static IEnumerable<(Point point, Edge edge)> FrameHandles(Shape shape, Rectangle frame) =>
+            HandlePoints(frame).Where(h => shape is TextShape ? h.edge is Edge.Left or Edge.Right : IsCorner(h.edge));
+
+        private static bool IsCorner(Edge edge) => edge is (Edge.Left | Edge.Top) or (Edge.Right | Edge.Top) or (Edge.Right | Edge.Bottom) or (Edge.Left | Edge.Bottom);
+
+        /// <summary>
+        /// Línea discontinua blanca con un halo oscuro, también discontinuo: se distingue igual sobre fondos claros,
+        /// oscuros o de color.
+        /// </summary>
+        private void DrawSelectedFrame(Graphics g, Rectangle frame) {
+            g.SmoothingMode = SmoothingMode.None;
+            float dash = S(4), gap = S(3);
+            // El patrón va en múltiplos del grosor: el halo (3 px) lo divide para que sus trazos coincidan con los blancos
+            using var halo = new Pen(Color.FromArgb(110, 0, 0, 0), 3) { DashPattern = new[] { dash / 3, gap / 3 } };
+            using var line = new Pen(Color.White, 1) { DashPattern = new[] { dash, gap } };
+            var r = new Rectangle(frame.X, frame.Y, frame.Width - 1, frame.Height - 1);
+            g.DrawRectangle(halo, r);
+            g.DrawRectangle(line, r);
+        }
+
+        /// <summary>Tiradores: cuadraditos blancos con borde gris oscuro, iguales en todos los elementos.</summary>
+        private void DrawHandleSquares(Graphics g, IEnumerable<Point> points) {
+            g.SmoothingMode = SmoothingMode.None;
+            int size = S(7);
             using var fill = new SolidBrush(Color.White);
-            using var edge = new Pen(Color.FromArgb(160, 0, 0, 0), 1);
-            foreach (Point p in points) {
-                var r = new RectangleF(p.X - size / 2, p.Y - size / 2, size, size);
-                g.FillEllipse(fill, r);
-                g.DrawEllipse(edge, r);
+            using var edge = new Pen(Color.FromArgb(70, 70, 76), 1);
+            foreach (Point c in points) {
+                var square = new Rectangle(c.X - size / 2, c.Y - size / 2, size, size);
+                g.FillRectangle(fill, square);
+                g.DrawRectangle(edge, square);
+            }
+        }
+
+        /// <summary>
+        /// Lo que indica que hay algo seleccionado: el marco con sus tiradores en figuras y textos, y los mismos
+        /// cuadraditos en los extremos y vértices de flechas y líneas.
+        /// </summary>
+        private void DrawShapeHandles(Graphics g, Shape? shape) {
+            if (shape != null && SelectedFrame(shape) is Rectangle frame) {
+                DrawSelectedFrame(g, frame);
+                DrawHandleSquares(g, FrameHandles(shape, frame).Select(h => h.point));
+            } else if (shape is SegmentShape segment) {
+                DrawHandleSquares(g, new[] { segment.Start, segment.End });
+            } else if (shape is PathArrowShape path) {
+                DrawHandleSquares(g, path.Points);
             }
         }
 
         private bool OnHandle(Point p, Point handle) {
             int reach = HandleSize / 2 + 2;
             return Math.Abs(p.X - handle.X) <= reach && Math.Abs(p.Y - handle.Y) <= reach;
+        }
+
+        /// <summary>
+        /// Lados del marco bajo el ratón: los de su tirador o, a lo largo del marco, el de ese lado (en los textos,
+        /// solo izquierdo y derecho). Sobre el propio elemento no cuenta, para poder seguir moviéndolo desde ahí.
+        /// </summary>
+        private Edge FrameEdgeAt(Shape shape, Rectangle frame, Point p) {
+            foreach ((Point point, Edge edge) in FrameHandles(shape, frame)) {
+                if (OnHandle(p, point)) return edge;
+            }
+            if (shape.HitTest(p)) return Edge.None;
+
+            int tol = EdgeTolerance;
+            if (!Rectangle.Inflate(frame, tol, tol).Contains(p)) return Edge.None;
+            int dl = Math.Abs(p.X - frame.Left), dr = Math.Abs(p.X - (frame.Right - 1));
+            int dt = Math.Abs(p.Y - frame.Top), db = Math.Abs(p.Y - (frame.Bottom - 1));
+            if (Math.Min(dl, dr) <= tol) return dl <= dr ? Edge.Left : Edge.Right;
+            if (Math.Min(dt, db) <= tol && shape is not TextShape) return dt <= db ? Edge.Top : Edge.Bottom;
+            return Edge.None;
         }
 
         /// <summary>Lados de la zona bajo el ratón: en los tiradores o a lo largo del borde.</summary>
@@ -1800,14 +1979,6 @@ namespace Trazo {
 
         // ───────────────────────────── Redimensionar elementos ─────────────────────────────
 
-        /// <summary>Tiradores del elemento seleccionado: los 8 de un rectángulo o elipse, o los dos extremos de una flecha.</summary>
-        private IEnumerable<Point> ShapeHandlePoints(Shape? shape) => shape switch {
-            BoxShape box => HandlePoints(box.Rect).Select(h => h.point),
-            SegmentShape segment => new[] { segment.Start, segment.End },
-            PathArrowShape path => path.Points,
-            _ => Enumerable.Empty<Point>(),
-        };
-
         /// <summary>Punto clave de la flecha pintada seleccionada bajo el ratón, o -1. La punta tiene preferencia.</summary>
         private int PathHandleAt(Point p) {
             if (selected is not PathArrowShape path) return -1;
@@ -1820,18 +1991,18 @@ namespace Trazo {
         /// <summary>Punto clave que se está arrastrando de la flecha pintada.</summary>
         private int pathHandle = -1;
 
+        /// <summary>Lo que redimensionan los tiradores: el texto que se está escribiendo o, si no, el elemento seleccionado.</summary>
+        private Shape? HandleTarget => editingText ?? selected;
+
         /// <summary>
-        /// Tirador del elemento seleccionado bajo el ratón. En rectángulos y elipses, los lados que mueve;
+        /// Tirador del elemento seleccionado bajo el ratón. En figuras y textos, los lados que mueve;
         /// en flechas, Left para el origen y Right para la punta.
         /// </summary>
         private Edge ShapeHandleAt(Point p) {
             if (tool == Tool.Picker) return Edge.None;
-            switch (selected) {
-                case BoxShape box:
-                    foreach ((Point point, Edge edge) in HandlePoints(box.Rect)) {
-                        if (OnHandle(p, point)) return edge;
-                    }
-                    break;
+            Shape? target = HandleTarget;
+            if (target != null && SelectedFrame(target) is Rectangle frame) return FrameEdgeAt(target, frame, p);
+            switch (target) {
                 case SegmentShape segment:
                     // La punta primero: si los extremos están muy juntos, suele ser la que se quiere mover
                     if (OnHandle(p, segment.End)) return Edge.Right;
@@ -1845,26 +2016,47 @@ namespace Trazo {
             return Edge.None;
         }
 
-        private Cursor ShapeHandleCursor(Edge edge) => selected is SegmentShape or PathArrowShape ? Cursors.SizeAll : EdgeCursor(edge);
+        private Cursor ShapeHandleCursor(Edge edge) => HandleTarget is SegmentShape or PathArrowShape ? Cursors.SizeAll : EdgeCursor(edge);
 
         private void StartShapeResize(Edge edge, Point p) {
-            PushUndo();
+            // El texto que se está escribiendo ya guardó cómo estaba al empezar a escribirlo
+            if (editingText == null) PushUndo();
             shapeResize = edge;
             movedSinceDown = false;
             resizeStart = p;
-            if (selected is BoxShape box) shapeOrigin = box.Rect;
-            if (selected is PathArrowShape path) {
-                pathHandle = PathHandleAt(p);
-                path.BeginEdit();
+            switch (HandleTarget) {
+                case BoxShape box:
+                    shapeOrigin = box.Rect;
+                    break;
+                case TextShape text:
+                    shapeOrigin = text.Bounds;
+                    break;
+                case PathArrowShape path:
+                    pathHandle = PathHandleAt(p);
+                    path.BeginEdit();
+                    break;
             }
         }
 
         private void ResizeShape(Point p) {
-            if (selected == null) return;
-            Rectangle before = selected.Bounds;
+            Shape? target = HandleTarget;
+            if (target == null) return;
+            Rectangle before = target.Bounds;
             bool shift = (ModifierKeys & Keys.Shift) != 0;
 
-            switch (selected) {
+            switch (target) {
+                case TextShape text: {
+                    // Solo cambia el ancho de la caja; el lado que se mueve se ajusta a las guías
+                    int min = (int)Math.Ceiling(text.MinWrapWidth + TextShape.HorizontalPadding);
+                    int dx = p.X - resizeStart.X;
+                    int left = shapeOrigin.Left, right = shapeOrigin.Right;
+                    if (shapeResize == Edge.Left) left = Math.Min(SnapValue(left + dx, text, vertical: true), right - min);
+                    else right = Math.Max(SnapValue(right + dx, text, vertical: true), left + min);
+                    MarkGuides(new[] { shapeResize == Edge.Left ? left : right }, Array.Empty<int>(), text);
+                    text.Location = new Point(left, text.Location.Y);
+                    text.WrapWidth = right - left - TextShape.HorizontalPadding;
+                    break;
+                }
                 case BoxShape box: {
                     int dx = p.X - resizeStart.X, dy = p.Y - resizeStart.Y;
                     int left = shapeOrigin.Left, top = shapeOrigin.Top, right = shapeOrigin.Right, bottom = shapeOrigin.Bottom;
@@ -1898,11 +2090,17 @@ namespace Trazo {
                 }
             }
             movedSinceDown = true;
-            InvalidateShape(selected, before);
+            InvalidateShape(target, before);
         }
 
         private void EndShapeResize() {
             shapeResize = Edge.None;
+            if (editingText != null) {
+                // Se sigue escribiendo
+                textEditor?.Focus();
+                ResetCaret();
+                return;
+            }
             if (selected is PathArrowShape edited) {
                 edited.EndEdit();
                 pathHandle = -1;
@@ -1913,13 +2111,7 @@ namespace Trazo {
                 return;
             }
             // Una figura que se ha quedado sin tamaño se deshace, igual que al dibujarla
-            bool tooSmall = selected switch {
-                BoxShape box => box.Rect.Width < 3 || box.Rect.Height < 3,
-                SegmentShape segment => MathUtil.Distance(segment.Start, segment.End) < 5,
-                PathArrowShape path => path.TooSmall,
-                _ => false,
-            };
-            if (tooSmall) Undo();
+            if (selected?.TooSmall == true) Undo();
         }
 
         private static Cursor EdgeCursor(Edge edge) => edge switch {
@@ -2005,10 +2197,10 @@ namespace Trazo {
 
             PushUndo();
             Rectangle before = selected.Bounds;
-            switch (selected) {
-                case BoxShape box: box.Start = start; box.End = end; break;
-                case SegmentShape segment: segment.Start = start; segment.End = end; break;
-            }
+            // Solo llegan aquí rectángulos, elipses, flechas y líneas: los demás ya han salido arriba
+            var twoPoint = (TwoPointShape)selected;
+            twoPoint.Start = start;
+            twoPoint.End = end;
             InvalidateShape(selected, before);
             Rectangle area = MathUtil.Normalize(start, end);
             ShowStatus($"Tamaño: {area.Width} × {area.Height} px");
@@ -2024,12 +2216,15 @@ namespace Trazo {
             return Rectangle.FromLTRB(left, top, right, bottom);
         }
 
-        private Shape? HitTest(Point p) {
-            for (int i = shapes.Count - 1; i >= 0; i--) {
-                if (shapes[i].HitTest(p)) return shapes[i];
-            }
-            return null;
-        }
+        /// <summary>El elemento de más arriba bajo el punto.</summary>
+        private Shape? HitTest(Point p) => PaintOrder(shapes).Reverse().FirstOrDefault(s => s.HitTest(p));
+
+        /// <summary>
+        /// Orden en que se pintan los elementos: los subrayados primero, debajo de todo (como la tinta sobre el papel,
+        /// y para que nunca destapen lo pixelado), y después el resto en el orden en que se dibujaron.
+        /// </summary>
+        private static IEnumerable<Shape> PaintOrder(IEnumerable<Shape> all) =>
+            all.Where(s => s is HighlighterShape).Concat(all.Where(s => s is not HighlighterShape));
 
         /// <summary>El punto más cercano dentro de la zona elegida.</summary>
         private Point ClampToSelection(Point p) => new(
@@ -2164,21 +2359,12 @@ namespace Trazo {
         }
 
         private void InvalidateEditingText() {
-            if (editingText == null) return;
-            Rectangle r = editingText.Bounds;
-            r.Inflate(6, 6);
-            Invalidate(r);
+            if (editingText != null) InvalidateShape(editingText);
         }
 
-        /// <summary>Marco discontinuo y cursor parpadeante del texto que se está escribiendo.</summary>
-        private void DrawTextEditing(Graphics g, TextShape shape, int caretIndex) {
-            g.SmoothingMode = SmoothingMode.None;
-            using (var frame = new Pen(Color.FromArgb(180, Accent), 1) { DashStyle = DashStyle.Dash }) {
-                Rectangle r = shape.Bounds;
-                g.DrawRectangle(frame, r.X, r.Y, r.Width - 1, r.Height - 1);
-            }
+        /// <summary>Cursor parpadeante del texto que se está escribiendo (su marco lo pinta DrawShapeHandles).</summary>
+        private void DrawCaret(Graphics g, TextShape shape, int caretIndex) {
             if (!caretVisible) return;
-
             var (top, bottom) = shape.Caret(caretIndex);
             using var caret = new Pen(shape.Stroke, Math.Max(2f, shape.FontSize / 14f));
             g.DrawLine(caret, top, bottom);
@@ -2243,7 +2429,7 @@ namespace Trazo {
                 g.SmoothingMode = SmoothingMode.AntiAlias;
                 g.TextRenderingHint = TextRenderingHint.AntiAlias;
                 g.TranslateTransform(-selection.X, -selection.Y);
-                foreach (Shape s in shapes) s.Draw(g);
+                foreach (Shape s in PaintOrder(shapes)) s.Draw(g);
             }
             return bmp;
         }
@@ -2461,6 +2647,15 @@ namespace Trazo {
                     }
                     return true;
                 case Keys.L: SetTool(Tool.Line); return true;
+                case Keys.H:
+                    // Con la herramienta ya elegida, pasa al siguiente color
+                    if (tool == Tool.Highlighter) {
+                        SetHighlighterColor((highlighterIndex + 1) % (HighlighterShape.Pastels.Length + 1));
+                        ShowStatus("Subrayador", HighlighterColor);
+                    } else {
+                        SetTool(Tool.Highlighter);
+                    }
+                    return true;
                 case Keys.P: SetTool(Tool.Pixelate); return true;
                 case Keys.R: SetTool(Tool.Rectangle); return true;
                 case Keys.E: SetTool(Tool.Ellipse); return true;

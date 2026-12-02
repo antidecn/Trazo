@@ -15,6 +15,12 @@ namespace Trazo {
         [DllImport("kernel32.dll")]
         public static extern IntPtr GetCurrentProcess();
 
+        /// <summary>Texto de ayuda en gris dentro de un cuadro de texto vacío.</summary>
+        public const int EM_SETCUEBANNER = 0x1501;
+
+        [DllImport("user32.dll", CharSet = CharSet.Unicode)]
+        public static extern IntPtr SendMessage(IntPtr hWnd, int msg, IntPtr wParam, string lParam);
+
         /// <summary>Espera al siguiente refresco del escritorio: marca el ritmo de las animaciones. 0 si ha esperado.</summary>
         [DllImport("dwmapi.dll")]
         public static extern int DwmFlush();
@@ -114,6 +120,30 @@ namespace Trazo {
         [DllImport("gdi32.dll")]
         [return: MarshalAs(UnmanagedType.Bool)]
         public static extern bool BitBlt(IntPtr hdcDest, int x, int y, int width, int height, IntPtr hdcSrc, int srcX, int srcY, int rop);
+
+        // Ventanas con transparencia por píxel (los avisos que quedan al cerrar la captura)
+
+        public const int WS_EX_LAYERED = 0x80000, ULW_ALPHA = 2;
+
+        [StructLayout(LayoutKind.Sequential)]
+        public struct BlendFunction {
+            public byte BlendOp, BlendFlags, SourceConstantAlpha, AlphaFormat;
+        }
+
+        [StructLayout(LayoutKind.Sequential)]
+        public struct NativePoint {
+            public int X, Y;
+        }
+
+        [StructLayout(LayoutKind.Sequential)]
+        public struct NativeSize {
+            public int Width, Height;
+        }
+
+        [DllImport("user32.dll", SetLastError = true)]
+        [return: MarshalAs(UnmanagedType.Bool)]
+        public static extern bool UpdateLayeredWindow(IntPtr hwnd, IntPtr hdcDst, ref NativePoint pptDst, ref NativeSize psize,
+                                                      IntPtr hdcSrc, ref NativePoint pptSrc, int crKey, ref BlendFunction pblend, int dwFlags);
     }
 
     /// <summary>
@@ -126,7 +156,7 @@ namespace Trazo {
         public Cursor Cursor { get; }
 
         public CrossCursor(float scale) {
-            int arm = Math.Max(8, (int)Math.Round(10 * scale));   // largo de cada brazo desde el centro
+            int arm = Math.Max(6, (int)Math.Round(7 * scale));    // largo de cada brazo desde el centro
             int center = arm + 1;                                  // deja 1 px para el contorno
             // Cursor monocromo: ancho múltiplo de 16 (filas alineadas a 2 bytes)
             int size = (center * 2 + 1 + 15) / 16 * 16;
@@ -177,6 +207,17 @@ namespace Trazo {
         /// <summary>Rectángulo entre dos esquinas opuestas cualesquiera.</summary>
         public static Rectangle Normalize(Point a, Point b) =>
             Rectangle.FromLTRB(Math.Min(a.X, b.X), Math.Min(a.Y, b.Y), Math.Max(a.X, b.X), Math.Max(a.Y, b.Y));
+
+        /// <summary>Rectángulo que abarca todos los puntos.</summary>
+        public static Rectangle BoundingBox(IReadOnlyCollection<Point> pts) =>
+            Rectangle.FromLTRB(pts.Min(p => p.X), pts.Min(p => p.Y), pts.Max(p => p.X), pts.Max(p => p.Y));
+
+        /// <summary>Longitud de un recorrido de varios tramos.</summary>
+        public static double PathLength(IReadOnlyList<Point> pts) {
+            double length = 0;
+            for (int i = 1; i < pts.Count; i++) length += Distance(pts[i - 1], pts[i]);
+            return length;
+        }
 
         public static double Distance(Point a, Point b) => Math.Sqrt((double)(a.X - b.X) * (a.X - b.X) + (double)(a.Y - b.Y) * (a.Y - b.Y));
     }

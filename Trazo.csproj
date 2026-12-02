@@ -17,7 +17,7 @@
     <PlatformTarget>AnyCPU</PlatformTarget>
     <Prefer32Bit>false</Prefer32Bit>
 
-    <Version>1.5.3</Version>
+    <Version>1.6.0</Version>
     <Product>Trazo</Product>
     <Company>Antidecn</Company>
     <Copyright>© 2026 Antidecn. Todos los derechos reservados.</Copyright>
@@ -33,9 +33,13 @@
   </PropertyGroup>
 
   <ItemGroup>
-    <EmbeddedResource Include="Trazo.ico" LogicalName="Trazo.ico" />
     <EmbeddedResource Include="TrazoTray.ico" LogicalName="TrazoTray.ico" />
     <EmbeddedResource Include="TrazoTrayBlack.ico" LogicalName="TrazoTrayBlack.ico" />
+    <EmbeddedResource Include="TrazoLogotipo.bin" LogicalName="TrazoLogotipo.bin" />
+    <EmbeddedResource Include="assets\JetBrainsMono-Regular.ttf" LogicalName="JetBrainsMono-Regular.ttf" />
+    <EmbeddedResource Include="assets\JetBrainsMono-SemiBold.ttf" LogicalName="JetBrainsMono-SemiBold.ttf" />
+    <!-- Junto al ejecutable: el menú Inicio y "Aplicaciones instaladas" los usan (ver ShellIcons.cs) -->
+    <Content Include="TrazoTray.ico;TrazoTrayBlack.ico" CopyToOutputDirectory="PreserveNewest" />
   </ItemGroup>
 
   <ItemGroup>

@@ -22,4 +22,12 @@
     <GenerateDocumentationFile>false</GenerateDocumentationFile>
   </PropertyGroup>
 
+  <!-- El isotipo de la barra de tareas (claro y oscuro) y la tipografía de Trazo para los textos del asistente -->
+  <ItemGroup>
+    <EmbeddedResource Include="..\..\TrazoTray.ico" LogicalName="TrazoTray.ico" />
+    <EmbeddedResource Include="..\..\TrazoTrayBlack.ico" LogicalName="TrazoTrayBlack.ico" />
+    <EmbeddedResource Include="..\..\assets\JetBrainsMono-Regular.ttf" LogicalName="JetBrainsMono-Regular.ttf" />
+    <EmbeddedResource Include="..\..\assets\JetBrainsMono-SemiBold.ttf" LogicalName="JetBrainsMono-SemiBold.ttf" />
+  </ItemGroup>
+
 </Project>

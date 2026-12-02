@@ -89,10 +89,12 @@ namespace Trazo {
             item.MouseEnter += (_, _) => {
                 // Con un desplegable abierto quedaría detrás de él (Windows tampoco las muestra entonces)
                 if (toolbar.Items.OfType<ToolStripDropDownItem>().Any(d => d.DropDown.Visible)) return;
+                // La barra del botón: la de herramientas o el recuadro de las guías
+                ToolStrip bar = item.Owner ?? toolbar;
                 Rectangle b = item.Bounds;
-                var anchor = new Rectangle(toolbar.Left + b.X, toolbar.Top, b.Width, toolbar.Height);
+                var anchor = new Rectangle(bar.Left + b.X, bar.Top, b.Width, bar.Height);
                 // Hacia fuera de la zona: debajo si la barra está por debajo de su centro
-                ShowTip(item.ToolTipText, anchor, below: toolbar.Top + toolbar.Height / 2 > selection.Top + selection.Height / 2);
+                ShowTip(item.ToolTipText, anchor, below: bar.Top + bar.Height / 2 > selection.Top + selection.Height / 2);
             };
             item.MouseLeave += (_, _) => HideTip();
             item.MouseDown += (_, _) => HideTip();

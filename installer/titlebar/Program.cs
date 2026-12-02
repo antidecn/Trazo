@@ -9,8 +9,9 @@ using System.Threading;
 namespace TrazoTitleBar {
 
     /// <summary>
-    /// Pone la barra de título del asistente del instalador con los colores de Trazo (fondo oscuro, texto claro)
-    /// y el icono de Trazo en la barra y en la barra de tareas.
+    /// Pone la barra de título del asistente del instalador como la de la configuración de Trazo: oscura, sin icono
+    /// ni título y solo con el botón de cerrar; en la barra de tareas, el isotipo de Trazo. Además deja la tipografía
+    /// de Trazo (JetBrains Mono) disponible mientras dura el asistente, para que sus textos la usen.
     ///
     /// Windows Installer no deja cambiar la barra de título de sus diálogos, pero Windows sí permite cambiar sus
     /// colores desde otro proceso (DwmSetWindowAttribute).
@@ -28,12 +29,13 @@ namespace TrazoTitleBar {
 
         // Colores de Trazo (COLORREF: 0x00BBGGRR)
         private const int CaptionColor = 0x001E1C1C;   // 28, 28, 30: el fondo del asistente
-        private const int CaptionText = 0x00E6E6E6;    // 230: el texto del asistente
         private const int BorderColor = 0x003F3A3A;    // 58, 58, 63: borde discreto
 
         private static readonly HashSet<IntPtr> done = new();
         private static WinEventProc? callback;
         private static IntPtr smallIcon, bigIcon;
+        /// <summary>El isotipo para la barra de tareas, guardado junto a esta copia.</summary>
+        private static string iconPath = "";
 
         [STAThread]
         private static int Main(string[] args) {
@@ -53,8 +55,8 @@ namespace TrazoTitleBar {
             if (installer <= 0) return 0;
             string folder = Path.Combine(Path.GetTempPath(), "TrazoTitleBar");
             Directory.CreateDirectory(folder);
-            // Copias de otras veces (las que siguen en uso no se pueden borrar y se dejan)
-            foreach (string old in Directory.GetFiles(folder, "*.exe")) {
+            // Copias de otras veces, con sus fuentes e iconos (las que siguen en uso no se pueden borrar y se dejan)
+            foreach (string old in Directory.GetFiles(folder)) {
                 try { File.Delete(old); } catch { }
             }
             string copy = Path.Combine(folder, $"TrazoTitleBar-{installer}.exe");
@@ -70,6 +72,16 @@ namespace TrazoTitleBar {
             using var signal = new EventWaitHandle(false, EventResetMode.ManualReset, ReadyEvent(installer));
             IntPtr process = OpenProcess(SYNCHRONIZE, false, installer);
             if (process == IntPtr.Zero) return 0;
+
+            // Tipografía e isotipo, junto a esta copia. La fuente se registra antes de avisar de que está listo:
+            // así la primera pantalla ya la usa
+            string folder = Path.GetDirectoryName(Process.GetCurrentProcess().MainModule!.FileName)!;
+            var fonts = new List<string>();
+            foreach (string font in new[] { "JetBrainsMono-Regular.ttf", "JetBrainsMono-SemiBold.ttf" }) {
+                string path = Extract(font, folder, installer);
+                if (path.Length > 0 && AddFontResourceEx(path, 0, IntPtr.Zero) > 0) fonts.Add(path);
+            }
+            iconPath = Extract(IsTaskbarLight() ? "TrazoTrayBlack.ico" : "TrazoTray.ico", folder, installer);
 
             callback = OnWinEvent;
             IntPtr hook = SetWinEventHook(EVENT_OBJECT_CREATE, EVENT_OBJECT_SHOW, IntPtr.Zero, callback, 0, 0,
@@ -93,7 +105,32 @@ namespace TrazoTitleBar {
             }
             if (hook != IntPtr.Zero) UnhookWinEvent(hook);
             CloseHandle(process);
+            // La tipografía solo estaba disponible mientras duraba el asistente
+            foreach (string font in fonts) RemoveFontResourceEx(font, 0, IntPtr.Zero);
             return 0;
+        }
+
+        /// <summary>Guarda un recurso del programa en la carpeta (con el número del instalador) y devuelve su ruta; vacía si falla.</summary>
+        private static string Extract(string resource, string folder, int installer) {
+            try {
+                string path = Path.Combine(folder, $"{Path.GetFileNameWithoutExtension(resource)}-{installer}{Path.GetExtension(resource)}");
+                using Stream source = typeof(Program).Assembly.GetManifestResourceStream(resource)!;
+                using FileStream file = File.Create(path);
+                source.CopyTo(file);
+                return path;
+            } catch {
+                return "";
+            }
+        }
+
+        /// <summary>Barra de tareas clara u oscura (como el icono de la bandeja de Trazo).</summary>
+        private static bool IsTaskbarLight() {
+            try {
+                using var key = Microsoft.Win32.Registry.CurrentUser.OpenSubKey(@"Software\Microsoft\Windows\CurrentVersion\Themes\Personalize");
+                return key?.GetValue("SystemUsesLightTheme") is int value && value != 0;
+            } catch {
+                return false;
+            }
         }
 
         private static void OnWinEvent(IntPtr hook, uint e, IntPtr hwnd, int idObject, int idChild, uint thread, uint time) {
@@ -121,20 +158,25 @@ namespace TrazoTitleBar {
             if (DwmSetWindowAttribute(hwnd, DWMWA_USE_IMMERSIVE_DARK_MODE, ref on, 4) != 0) {
                 DwmSetWindowAttribute(hwnd, DWMWA_USE_IMMERSIVE_DARK_MODE_OLD, ref on, 4);
             }
-            // Colores exactos (Windows 11)
-            int caption = CaptionColor, text = CaptionText, border = BorderColor;
+            // Colores exactos (Windows 11); el título, del mismo color que la barra por si se llegara a pintar
+            int caption = CaptionColor, border = BorderColor;
             DwmSetWindowAttribute(hwnd, DWMWA_CAPTION_COLOR, ref caption, 4);
-            DwmSetWindowAttribute(hwnd, DWMWA_TEXT_COLOR, ref text, 4);
+            DwmSetWindowAttribute(hwnd, DWMWA_TEXT_COLOR, ref caption, 4);
             DwmSetWindowAttribute(hwnd, DWMWA_BORDER_COLOR, ref border, 4);
 
-            // Icono de Trazo en lugar del de Windows Installer
-            if (smallIcon == IntPtr.Zero) {
+            // Como la configuración de Trazo: sin icono ni título en la barra, y sin minimizar ni maximizar
+            var options = new WTA_OPTIONS { Flags = WTNCA_NODRAWCAPTION | WTNCA_NODRAWICON, Mask = WTNCA_NODRAWCAPTION | WTNCA_NODRAWICON };
+            SetWindowThemeAttribute(hwnd, WTA_NONCLIENT, ref options, (uint)Marshal.SizeOf<WTA_OPTIONS>());
+            SetWindowLong(hwnd, GWL_STYLE, GetWindowLong(hwnd, GWL_STYLE) & ~(WS_MINIMIZEBOX | WS_MAXIMIZEBOX));
+            SetWindowPos(hwnd, IntPtr.Zero, 0, 0, 0, 0, SWP_NOSIZE | SWP_NOMOVE | SWP_NOZORDER | SWP_NOACTIVATE | SWP_FRAMECHANGED);
+
+            // En la barra de tareas, el isotipo de Trazo (claro u oscuro según la barra) en lugar del de Windows Installer
+            if (smallIcon == IntPtr.Zero && iconPath.Length > 0) {
                 uint dpi = 96;
                 try { dpi = GetDpiForWindow(hwnd); } catch { }
                 if (dpi == 0) dpi = 96;
-                IntPtr module = GetModuleHandle(null);
-                smallIcon = LoadImage(module, (IntPtr)AppIconId, IMAGE_ICON, (int)(16 * dpi / 96), (int)(16 * dpi / 96), 0);
-                bigIcon = LoadImage(module, (IntPtr)AppIconId, IMAGE_ICON, (int)(32 * dpi / 96), (int)(32 * dpi / 96), 0);
+                smallIcon = LoadImage(IntPtr.Zero, iconPath, IMAGE_ICON, (int)(16 * dpi / 96), (int)(16 * dpi / 96), LR_LOADFROMFILE);
+                bigIcon = LoadImage(IntPtr.Zero, iconPath, IMAGE_ICON, (int)(32 * dpi / 96), (int)(32 * dpi / 96), LR_LOADFROMFILE);
             }
             if (smallIcon != IntPtr.Zero) SendMessage(hwnd, WM_SETICON, (IntPtr)ICON_SMALL, smallIcon);
             if (bigIcon != IntPtr.Zero) SendMessage(hwnd, WM_SETICON, (IntPtr)ICON_BIG, bigIcon);
@@ -166,7 +208,11 @@ namespace TrazoTitleBar {
         private const uint GA_ROOT = 2;
         private const uint WM_SETICON = 0x0080, WM_QUIT = 0x0012;
         private const int ICON_SMALL = 0, ICON_BIG = 1;
-        private const int AppIconId = 32512;   // icono de la aplicación que pone el SDK de .NET (ApplicationIcon)
+        private const uint LR_LOADFROMFILE = 0x10;
+        private const int GWL_STYLE = -16, WS_MINIMIZEBOX = 0x20000, WS_MAXIMIZEBOX = 0x10000;
+        private const uint SWP_NOSIZE = 1, SWP_NOMOVE = 2, SWP_NOZORDER = 4, SWP_NOACTIVATE = 0x10, SWP_FRAMECHANGED = 0x20;
+        private const int WTA_NONCLIENT = 1;
+        private const uint WTNCA_NODRAWCAPTION = 1, WTNCA_NODRAWICON = 2;
         private const uint IMAGE_ICON = 1;
         private const uint SYNCHRONIZE = 0x00100000;
         private const uint QS_ALLINPUT = 0x04FF, PM_REMOVE = 1, WAIT_OBJECT_0 = 0;
@@ -177,6 +223,9 @@ namespace TrazoTitleBar {
 
         [StructLayout(LayoutKind.Sequential)]
         private struct MSG { public IntPtr hwnd; public uint message; public IntPtr wParam, lParam; public uint time; public int x, y; }
+
+        [StructLayout(LayoutKind.Sequential)]
+        private struct WTA_OPTIONS { public uint Flags, Mask; }
 
         [StructLayout(LayoutKind.Sequential, CharSet = CharSet.Unicode)]
         private struct PROCESSENTRY32 {
@@ -197,12 +246,17 @@ namespace TrazoTitleBar {
         [DllImport("user32.dll")] private static extern uint GetWindowThreadProcessId(IntPtr hwnd, out int pid);
         [DllImport("user32.dll")] private static extern uint GetDpiForWindow(IntPtr hwnd);
         [DllImport("user32.dll")] private static extern IntPtr SendMessage(IntPtr hwnd, uint msg, IntPtr wParam, IntPtr lParam);
-        [DllImport("user32.dll", CharSet = CharSet.Unicode)] private static extern IntPtr LoadImage(IntPtr instance, IntPtr name, uint type, int cx, int cy, uint flags);
+        [DllImport("user32.dll", CharSet = CharSet.Unicode)] private static extern IntPtr LoadImage(IntPtr instance, string name, uint type, int cx, int cy, uint flags);
+        [DllImport("user32.dll")] private static extern int GetWindowLong(IntPtr hwnd, int index);
+        [DllImport("user32.dll")] private static extern int SetWindowLong(IntPtr hwnd, int index, int value);
+        [DllImport("user32.dll")] private static extern bool SetWindowPos(IntPtr hwnd, IntPtr after, int x, int y, int cx, int cy, uint flags);
+        [DllImport("uxtheme.dll")] private static extern int SetWindowThemeAttribute(IntPtr hwnd, int attribute, ref WTA_OPTIONS options, uint size);
+        [DllImport("gdi32.dll", CharSet = CharSet.Unicode)] private static extern int AddFontResourceEx(string path, uint flags, IntPtr reserved);
+        [DllImport("gdi32.dll", CharSet = CharSet.Unicode)] private static extern bool RemoveFontResourceEx(string path, uint flags, IntPtr reserved);
         [DllImport("user32.dll")] private static extern uint MsgWaitForMultipleObjects(uint count, IntPtr[] handles, bool waitAll, uint milliseconds, uint wakeMask);
         [DllImport("user32.dll")] private static extern bool PeekMessage(out MSG msg, IntPtr hwnd, uint min, uint max, uint remove);
         [DllImport("user32.dll")] private static extern bool TranslateMessage(ref MSG msg);
         [DllImport("user32.dll")] private static extern IntPtr DispatchMessage(ref MSG msg);
-        [DllImport("kernel32.dll", CharSet = CharSet.Unicode)] private static extern IntPtr GetModuleHandle(string? name);
         [DllImport("kernel32.dll")] private static extern IntPtr OpenProcess(uint access, bool inherit, int pid);
         [DllImport("kernel32.dll")] private static extern bool CloseHandle(IntPtr handle);
         [DllImport("kernel32.dll")] private static extern IntPtr CreateToolhelp32Snapshot(uint flags, uint pid);

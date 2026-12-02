@@ -37,31 +37,23 @@ namespace Trazo {
                 ShowImageMargin = false,
                 ShowCheckMargin = false,
                 ForeColor = SettingsForm.TextColor,
-                Font = new Font("Segoe UI", 9.5f),
+                // JetBrains Mono es ancha: algo más pequeña que el texto de las ventanas
+                Font = UiFont.Text(8.5f),
             };
-            menu.MinimumSize = new Size(Scaled(menu, 170), 0);
+            menu.MinimumSize = new Size(Scaled(menu, 150), 0);
             menu.HandleCreated += (_, _) => Ui.StylePopup(menu.Handle);
             menu.Disposed += (_, _) => menu.Font.Dispose();
             return menu;
         }
 
         /// <summary>Elemento de texto en una fila alta.</summary>
-        /// <param name="trailing">Imagen al final de la fila, a la derecha (opcional); el menú la libera al cerrarse.</param>
-        public static ToolStripMenuItem AddItem(ContextMenuStrip menu, string text, Action onClick, Image? trailing = null) {
-            int x = Scaled(menu, TextInset), y = Scaled(menu, 7);
-            int right = trailing != null ? x + TrailingSize(menu) + Scaled(menu, 12) : x;
-            var item = new ToolStripMenuItem(text) {
-                Padding = new Padding(x, y, right, y),
-                Tag = trailing,
-            };
+        public static ToolStripMenuItem AddItem(ContextMenuStrip menu, string text, Action onClick) {
+            int x = Scaled(menu, TextInset), y = Scaled(menu, 6);
+            var item = new ToolStripMenuItem(text) { Padding = new Padding(x, y, x, y) };
             item.Click += (_, _) => onClick();
-            if (trailing != null) item.Disposed += (_, _) => trailing.Dispose();
             menu.Items.Add(item);
             return item;
         }
-
-        /// <summary>Lado de la imagen al final de una fila.</summary>
-        public static int TrailingSize(ToolStrip strip) => Scaled(strip, 18);
 
         /// <summary>
         /// La fila entera de un elemento, en sus coordenadas: de borde a borde del menú. WinForms hace los elementos
@@ -138,7 +130,7 @@ namespace Trazo {
             protected static Color TextColor(ToolStripItem? item) => item?.Enabled == false ? SettingsForm.SubText : SettingsForm.TextColor;
         }
 
-        /// <summary>Menú de solo texto (el de la bandeja), con una imagen opcional al final de la fila.</summary>
+        /// <summary>Menú de solo texto (el de la bandeja).</summary>
         private sealed class Renderer : BaseRenderer {
 
             protected override void OnRenderItemText(ToolStripItemTextRenderEventArgs e) {
@@ -149,12 +141,6 @@ namespace Trazo {
                 var r = Rectangle.FromLTRB(row.X + inset, 0, row.Right - inset, row.Height);
                 TextRenderer.DrawText(e.Graphics, e.Text, e.TextFont, r, TextColor(e.Item),
                     TextFormatFlags.Left | TextFormatFlags.VerticalCenter | TextFormatFlags.NoPrefix | TextFormatFlags.SingleLine);
-
-                if (e.Item.Tag is Image image) {
-                    int size = TrailingSize(e.Item.Owner);
-                    e.Graphics.InterpolationMode = InterpolationMode.HighQualityBicubic;
-                    e.Graphics.DrawImage(image, new Rectangle(row.Right - inset - size, (row.Height - size) / 2, size, size));
-                }
             }
         }
 

@@ -1,14 +1,13 @@
 namespace Trazo {
 
     /// <summary>
-    /// Mensaje con el aspecto de Trazo (fondo oscuro, logo, texto claro y botones redondeados) en lugar
+    /// Mensaje con el aspecto de Trazo (fondo oscuro, logotipo, texto claro y botones redondeados) en lugar
     /// del cuadro de mensaje de Windows. No es modal: mientras está abierto se puede seguir haciendo capturas,
     /// y el teclado de la captura no se lo queda el mensaje.
     /// </summary>
     internal sealed class TrazoMessage : DarkDialog {
 
         private readonly TaskCompletionSource<bool> result = new();
-        private readonly Icon windowIcon;
         private readonly Bitmap logoImage;
         private bool accepted;
 
@@ -29,9 +28,7 @@ namespace Trazo {
         private TrazoMessage(string title, string message, string acceptText, string? cancelText,
                              (string Text, string LinkText, string Url)? link, string? footer) {
             Text = "Trazo";
-            windowIcon = Icons.AppIcon(SystemInformation.SmallIconSize.Width);
-            Icon = windowIcon;
-            Font = NewFont("Segoe UI", 9.5f);
+            Font = Keep(UiFont.Text(9.5f));
             ShowInTaskbar = true;
             // Encima del resto para que no quede escondido, pero por debajo de una captura que se abra después
             TopMost = true;
@@ -40,19 +37,18 @@ namespace Trazo {
             AutoSizeMode = AutoSizeMode.GrowAndShrink;
             Padding = new Padding(LogicalToDeviceUnits(22), LogicalToDeviceUnits(20), LogicalToDeviceUnits(22), LogicalToDeviceUnits(18));
 
-            int logoSize = LogicalToDeviceUnits(40);
+            // Logotipo arriba y, debajo, el texto (como el aviso de versión nueva)
+            logoImage = Icons.Logotype(LogicalToDeviceUnits(18), Color.White);
             var logo = new PictureBox {
-                Size = new Size(logoSize, logoSize),
-                SizeMode = PictureBoxSizeMode.Zoom,
-                Margin = new Padding(0, 2, LogicalToDeviceUnits(16), 0),
+                Image = logoImage,
+                Size = logoImage.Size,
+                Margin = new Padding(0, 0, 0, LogicalToDeviceUnits(14)),
             };
-            using (Icon big = Icons.AppIcon(logoSize)) logoImage = big.ToBitmap();
-            logo.Image = logoImage;
 
             int textWidth = LogicalToDeviceUnits(380);
             var titleLabel = new Label {
                 Text = title,
-                Font = NewFont("Segoe UI Semibold", 12f),
+                Font = Keep(UiFont.Title(12f)),
                 AutoSize = true,
                 MaximumSize = new Size(textWidth, 0),
                 Margin = new Padding(0, 0, 0, LogicalToDeviceUnits(6)),
@@ -130,14 +126,13 @@ namespace Trazo {
 
             var layout = new TableLayoutPanel {
                 AutoSize = true,
-                ColumnCount = 2,
-                RowCount = 2,
+                ColumnCount = 1,
+                RowCount = 3,
                 Dock = DockStyle.Fill,
             };
             layout.Controls.Add(logo, 0, 0);
-            layout.Controls.Add(texts, 1, 0);
-            layout.Controls.Add(buttons, 0, 1);
-            layout.SetColumnSpan(buttons, 2);
+            layout.Controls.Add(texts, 0, 1);
+            layout.Controls.Add(buttons, 0, 2);
             Controls.Add(layout);
         }
 
@@ -154,7 +149,6 @@ namespace Trazo {
 
         protected override void Dispose(bool disposing) {
             if (disposing) {
-                windowIcon.Dispose();
                 logoImage.Dispose();
             }
             base.Dispose(disposing);

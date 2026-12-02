@@ -18,6 +18,7 @@ namespace Trazo {
 
             // La alta resolución (PerMonitorV2) se configura en App.config
             Application.EnableVisualStyles();
+            UiFont.Load();
             Application.SetCompatibleTextRenderingDefault(false);
             Application.Run(new TrayContext());
         }

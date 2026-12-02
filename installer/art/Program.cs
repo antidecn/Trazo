@@ -30,13 +30,18 @@ string root = AppContext.BaseDirectory;
 while (!File.Exists(Path.Combine(root, "assets", "Trazo-simbolo.ai"))) {
     root = Path.GetDirectoryName(root.TrimEnd(Path.DirectorySeparatorChar)) ?? throw new FileNotFoundException("No se encuentra assets\\Trazo-simbolo.ai");
 }
-using GraphicsPath symbol = Symbol.Read(Path.Combine(root, "assets", "Trazo-simbolo.ai"));
+using GraphicsPath logotype = Symbol.Read(Path.Combine(root, "assets", "Trazo-simbolo.ai"), Symbol.LogotypePage);
+// Tipografía de Trazo (la misma que lleva la aplicación dentro): JetBrains Mono SemiBold para títulos y Regular para el resto
+using var titleFonts = new PrivateFontCollection();
+titleFonts.AddFontFile(Path.Combine(root, "assets", "JetBrainsMono-SemiBold.ttf"));
+using var textFonts = new PrivateFontCollection();
+textFonts.AddFontFile(Path.Combine(root, "assets", "JetBrainsMono-Regular.ttf"));
 
 // Altura del texto del sistema (propiedad TextHeight de Windows Installer) en cada escala: 16 px al 100 %.
 // Una unidad de diálogo mide TextHeight / 12 píxeles.
 int[] scales = [16, 20, 24, 28, 32];
 
-var art = new Art(symbol);
+var art = new Art(logotype, titleFonts.Families[0], textFonts.Families[0]);
 var assets = new List<(string Id, int W, int H, Action<Graphics, float> Draw)>();
 void Add(string id, int w, int h, Action<Graphics, float> draw) => assets.Add((id, w, h, draw));
 
@@ -44,9 +49,9 @@ void Add(string id, int w, int h, Action<Graphics, float> draw) => assets.Add((i
 Add("Bg", 370, 270, (g, f) => art.Background(g, f, 370, 270, Art.FooterTop));
 Add("BgSmall", 270, 100, (g, f) => art.Background(g, f, 270, 100, Art.SmallFooterTop));
 
-// ── Logo (recuadro blanco redondeado con el símbolo, como el icono de la aplicación) ──
-Add("Logo", 24, 24, (g, f) => art.Logo(g, f, 24, Art.Back));
-Add("LogoBig", 48, 48, (g, f) => art.Logo(g, f, 48, Art.Back));
+// ── Logotipo en blanco: grande en las pantallas principales y pequeño en la franja de los botones de las demás ──
+Add("Logo", 60, 12, (g, _) => art.Logotype(g, Art.Footer));
+Add("LogoBig", 110, 20, (g, _) => art.Logotype(g, Art.Back));
 
 // ── Botones de la franja inferior (66 × 20) ──
 foreach (var (id, text, primary) in new[] {
@@ -59,9 +64,9 @@ foreach (var (id, text, primary) in new[] {
     Add("Btn" + id, 66, 20, (g, f) => art.Button(g, f, 66, 20, text, primary, Art.Footer));
 }
 
-// ── Botones sobre el contenido (76 × 18) ──
+// ── Botones sobre el contenido (84 × 18) ──
 foreach (var (id, text) in new[] { ("Change", "Cambiar…"), ("Up", "Subir un nivel"), ("NewFolder", "Nueva carpeta") }) {
-    Add("Btn" + id, 76, 18, (g, f) => art.Button(g, f, 76, 18, text, false, Art.Back));
+    Add("Btn" + id, 84, 18, (g, f) => art.Button(g, f, 84, 18, text, false, Art.Back));
 }
 
 // ── Tarjetas de opción (330 × 52): dos imágenes por opción, elegida y sin elegir ──
@@ -115,7 +120,7 @@ Console.WriteLine($"Imágenes del instalador: {assets.Count * scales.Length} en 
 return 0;
 
 /// <summary>Dibujo de cada pieza. f = escala respecto al 100 % (1 px de diseño = f píxeles).</summary>
-internal sealed class Art(GraphicsPath symbol) {
+internal sealed class Art(GraphicsPath logotype, FontFamily titleFamily, FontFamily textFamily) {
 
     // Colores de la ventana de configuración de Trazo (SettingsForm)
     public static readonly Color Back = Color.FromArgb(28, 28, 30);
@@ -130,13 +135,11 @@ internal sealed class Art(GraphicsPath symbol) {
     /// <summary>Inicio de la franja de botones (unidades de diálogo) en los diálogos grandes y pequeños.</summary>
     public const int FooterTop = 230, SmallFooterTop = 64;
 
-    // Proporciones del logo de la aplicación (en un icono de 256 px: radio 46 y símbolo de 172 px de ancho)
-    private const float LogoCorner = 46f / 256f, LogoSymbol = 172f / 256f;
-
     private static float Px(float units, float f) => units * 16f / 12f * f;
 
-    private static Font UiFont(float points, float f, bool semibold = false) =>
-        new(semibold ? "Segoe UI Semibold" : "Segoe UI", points * 96f / 72f * f, FontStyle.Regular, GraphicsUnit.Pixel);
+    /// <summary>Títulos en JetBrains Mono SemiBold y el resto en Regular, como la aplicación.</summary>
+    private Font TitleFont(float points, float f) => new(titleFamily, points * 96f / 72f * f, FontStyle.Regular, GraphicsUnit.Pixel);
+    private Font TextFont(float points, float f) => new(textFamily, points * 96f / 72f * f, FontStyle.Regular, GraphicsUnit.Pixel);
 
     private static GraphicsPath Rounded(RectangleF r, float radius) {
         float d = radius * 2;
@@ -171,11 +174,13 @@ internal sealed class Art(GraphicsPath symbol) {
         g.DrawLine(line, 0, Px(footerTop, f), Px(w, f), Px(footerTop, f));
     }
 
-    public void Logo(Graphics g, float f, int units, Color back) {
+    /// <summary>Logotipo en blanco, lo más grande que quepa, pegado a la izquierda y centrado en vertical.</summary>
+    public void Logotype(Graphics g, Color back) {
         g.Clear(back);
-        float size = g.VisibleClipBounds.Width;
-        using (GraphicsPath square = Rounded(new RectangleF(0, 0, size - 0.5f, size - 0.5f), size * LogoCorner)) g.FillPath(Brushes.White, square);
-        Symbol.Fill(g, symbol, Color.Black, size * LogoSymbol, size / 2f, size / 2f);
+        RectangleF area = g.VisibleClipBounds;
+        RectangleF b = logotype.GetBounds();
+        float width = Math.Min(area.Width, area.Height * b.Width / b.Height);
+        Symbol.Fill(g, logotype, Color.White, width, width / 2f, area.Height / 2f);
     }
 
     /// <summary>Como los botones de la configuración: el principal gris claro y los demás gris oscuro con borde.</summary>
@@ -189,7 +194,7 @@ internal sealed class Art(GraphicsPath symbol) {
                 g.DrawPath(pen, path);
             }
         }
-        using Font font = UiFont(9, f);
+        using Font font = TextFont(9, f);
         Text(g, text, font, primary ? Color.White : Ink, g.VisibleClipBounds, StringAlignment.Center, StringAlignment.Center);
     }
 
@@ -228,10 +233,10 @@ internal sealed class Art(GraphicsPath symbol) {
         TitleAndText(g, f, h, 16 * f, title, text, 36 * f);
     }
 
-    private static void TitleAndText(Graphics g, float f, int h, float x, string title, string text, float right) {
+    private void TitleAndText(Graphics g, float f, int h, float x, string title, string text, float right) {
         float width = g.VisibleClipBounds.Width - x - right;
-        using Font titleFont = UiFont(9.5f, f, semibold: true);
-        using Font textFont = UiFont(9, f);
+        using Font titleFont = TitleFont(9.5f, f);
+        using Font textFont = TextFont(9, f);
         // Título arriba y descripción debajo, en una o dos líneas; el bloque va centrado en vertical
         using var format = new StringFormat(StringFormat.GenericTypographic) { Trimming = StringTrimming.EllipsisWord };
         float titleHeight = titleFont.GetHeight(g), lineHeight = textFont.GetHeight(g);
@@ -263,7 +268,7 @@ internal sealed class Art(GraphicsPath symbol) {
                 new PointF(box.X + 13 * f, box.Y + 5.5f * f),
             ]);
         }
-        using Font font = UiFont(9, f);
+        using Font font = TextFont(9, f);
         float x = size + 10 * f;
         Text(g, text, font, Ink, new RectangleF(x, 0, g.VisibleClipBounds.Width - x, Px(h, f)), StringAlignment.Near, StringAlignment.Center);
     }

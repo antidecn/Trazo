@@ -27,7 +27,6 @@ namespace Trazo {
         private readonly Func<Keys, bool> tryApply;
         private readonly HotkeyBox hotkeyBox;
         private readonly DarkCheckBox startupCheck;
-        private readonly DarkCheckBox guidesCheck;
         private readonly DarkCheckBox updatesCheck;
         private readonly OptionPicker radiusPicker;
         private readonly ToolTip colorTip = new();
@@ -36,7 +35,6 @@ namespace Trazo {
 
         public Keys Hotkey => hotkeyBox.Hotkey;
         public bool StartWithWindows => startupCheck.Checked;
-        public bool ShowGuides => guidesCheck.Checked;
         public bool NotifyUpdates => updatesCheck.Checked;
         public bool RoundCorners => radiusPicker.Value > 0;
         public int CornerRadius => radiusPicker.Value;
@@ -49,14 +47,13 @@ namespace Trazo {
         /// <param name="suspendHotkey">Libera el atajo global mientras se escribe uno nuevo en el cuadro.</param>
         /// <param name="resumeHotkey">Vuelve a activar el atajo guardado al salir del cuadro.</param>
         /// <param name="checkForUpdates">Busca una versión nueva; se completa al terminar.</param>
-        public SettingsForm(Keys current, bool startWithWindows, AppSettings output, Icon icon,
+        public SettingsForm(Keys current, bool startWithWindows, AppSettings output,
                             Func<Keys, bool> tryApply, Action suspendHotkey, Action resumeHotkey,
                             Func<Task> checkForUpdates) {
             this.tryApply = tryApply;
 
             Text = "Configuración de Trazo";
-            Icon = icon;
-            Font = NewFont("Segoe UI", 9f);
+            Font = Keep(UiFont.Text(9f));
             AutoScaleMode = AutoScaleMode.Font;
             AutoSize = true;
             AutoSizeMode = AutoSizeMode.GrowAndShrink;
@@ -68,48 +65,36 @@ namespace Trazo {
                 Dock = DockStyle.Fill,
             };
 
-            // Cabecera: logo, nombre y versión
-            int logoSize = LogicalToDeviceUnits(48);
-            using Icon bigIcon = Icons.AppIcon(logoSize);
-            var logo = new PictureBox {
-                Image = bigIcon.ToBitmap(),
-                Size = new Size(logoSize, logoSize),
-                SizeMode = PictureBoxSizeMode.Zoom,
-                Margin = new Padding(0, 0, 12, 0),
+            // Cabecera: logotipo en blanco y, debajo, la versión
+            Bitmap logotypeImage = Icons.Logotype(LogicalToDeviceUnits(26), Color.White);
+            var logotype = new PictureBox {
+                Image = logotypeImage,
+                Size = logotypeImage.Size,
+                Margin = new Padding(0, 0, 0, LogicalToDeviceUnits(8)),
             };
-            var appName = new Label {
-                Text = "Trazo",
-                Font = NewFont("Segoe UI Semibold", 16f),
-                AutoSize = true,
-                Margin = Padding.Empty,
-            };
+            logotype.Disposed += (_, _) => logotypeImage.Dispose();
             var version = new Label {
                 Text = $"Versión {Application.ProductVersion.Split('+')[0]}",
                 ForeColor = SubText,
                 AutoSize = true,
                 Margin = Padding.Empty,
             };
-            var nameStack = new FlowLayoutPanel {
-                FlowDirection = FlowDirection.TopDown,
-                AutoSize = true,
-                Margin = new Padding(0, 2, 0, 0),
-            };
-            nameStack.Controls.Add(appName);
-            nameStack.Controls.Add(version);
             var header = new FlowLayoutPanel {
+                FlowDirection = FlowDirection.TopDown,
                 AutoSize = true,
                 WrapContents = false,
                 Margin = Padding.Empty,
             };
-            header.Controls.Add(logo);
-            header.Controls.Add(nameStack);
+            header.Controls.Add(logotype);
+            header.Controls.Add(version);
 
             // Ayuda (los atajos de teclado) y buscar actualizaciones, a la derecha de la cabecera
             var helpButton = new DarkButton("Ayuda", primary: false, IconKind.Help) { Margin = new Padding(0, 0, LogicalToDeviceUnits(8), 0) };
             colorTip.SetToolTip(helpButton, "Ver los atajos de teclado de Trazo");
             helpButton.Click += (_, _) => {
                 Keys shown = hotkeyBox != null && HotkeyBox.IsValid(hotkeyBox.Hotkey) ? hotkeyBox.Hotkey : current;
-                using var shortcuts = new ShortcutsForm(shown, icon);
+                // Dentro de la configuración: sin botón propio en la barra de tareas
+                using var shortcuts = new ShortcutsForm(shown) { ShowInTaskbar = false };
                 shortcuts.ShowDialog(this);
             };
             var updateButton = new DarkButton("Buscar actualizaciones", primary: false, IconKind.Update) { Margin = Padding.Empty };
@@ -128,14 +113,14 @@ namespace Trazo {
             var actions = new FlowLayoutPanel {
                 AutoSize = true,
                 WrapContents = false,
-                // A la derecha y centrados en vertical con el logo
+                // A la derecha y centrados en vertical con el logotipo
                 Anchor = AnchorStyles.Right,
                 Margin = Padding.Empty,
             };
             actions.Controls.Add(helpButton);
             actions.Controls.Add(updateButton);
 
-            // Logo y nombre a la izquierda, botones a la derecha, de lado a lado de la ventana
+            // Logotipo y versión a la izquierda, botones a la derecha, de lado a lado de la ventana
             var top = new TableLayoutPanel {
                 AutoSize = true,
                 ColumnCount = 2,
@@ -150,7 +135,7 @@ namespace Trazo {
 
             Label Title(string text) => new() {
                 Text = text,
-                Font = NewFont("Segoe UI Semibold", 10f),
+                Font = Keep(UiFont.Title(10f)),
                 AutoSize = true,
                 Margin = new Padding(0, 0, 0, 8),
             };
@@ -163,7 +148,7 @@ namespace Trazo {
 
             var title = Title("Atajo para hacer una captura");
 
-            hotkeyBox = new HotkeyBox(current, NewFont("Segoe UI", 11f)) {
+            hotkeyBox = new HotkeyBox(current, Keep(UiFont.Text(11f))) {
                 Size = new Size(LogicalToDeviceUnits(340), LogicalToDeviceUnits(36)),
                 // Ocupa todo el ancho de su columna
                 Anchor = AnchorStyles.Left | AnchorStyles.Right,
@@ -244,14 +229,6 @@ namespace Trazo {
             var outputHint = Hint("Se aplica al copiar y al guardar. Las esquinas redondeadas\n" +
                                   "son transparentes en PNG y blancas en JPEG y BMP.", new Padding(0, 10, 0, 20));
 
-            // Reglas y guías de alineación
-            var drawingTitle = Title("Al dibujar");
-            guidesCheck = new DarkCheckBox("Mostrar reglas y guías de alineación", output.ShowGuides) {
-                Margin = new Padding(0, 0, 0, 4),
-            };
-            var guidesHint = Hint("Reglas en los bordes de la zona y líneas que ayudan a centrar\n" +
-                                  "y alinear los elementos. En la captura, Ctrl+R las activa o desactiva.", new Padding(0, 0, 0, 20));
-
             // Aviso de versiones nuevas (una comprobación al día como mucho): solo avisa, nunca instala nada por su cuenta
             updatesCheck = new DarkCheckBox("Comprobar actualizaciones", output.NotifyUpdates) {
                 Margin = new Padding(0, 0, 0, 20),
@@ -306,7 +283,7 @@ namespace Trazo {
             columns.Controls.Add(Column(title, hotkeyBox, hint, printScreenNote, settingsLink, startupCheck,
                                         updatesCheck), 0, 0);
             columns.Controls.Add(divider, 1, 0);
-            columns.Controls.Add(Column(outputTitle, outputOptions, outputHint, drawingTitle, guidesCheck, guidesHint), 2, 0);
+            columns.Controls.Add(Column(outputTitle, outputOptions, outputHint), 2, 0);
 
             layout.Controls.Add(top);
             layout.Controls.Add(columns);

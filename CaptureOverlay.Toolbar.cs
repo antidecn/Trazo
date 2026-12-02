@@ -40,9 +40,12 @@ namespace Trazo {
 
         private bool customizing;
         private readonly List<EditTile> editTiles = new();
-        private Rectangle editBar, hiddenBar, emptyHintRect;
-        private int hiddenDividerX;
-        private Bitmap? hiddenBackdrop, resetIcon, doneIcon;
+        // hiddenBar es toda la fila de abajo: el recuadro de los ocultos (hiddenBox) y el de las herramientas (toolsBox)
+        private Rectangle editBar, hiddenBar, hiddenBox, toolsBox, emptyHintRect;
+        private Bitmap? hiddenBackdrop, resetIcon, doneIcon, addSeparatorIcon;
+        // El recuadro de las guías se pinta junto a la barra mientras se anima: el camino que recorre y su fondo difuminado
+        private Rectangle guidesTrack;
+        private Bitmap? guidesTrackBackdrop;
         /// <summary>La barra de abajo ya pintada, para moverla y fundirla en cada fotograma de la animación sin volver a dibujarla.</summary>
         private Bitmap? revealLayer;
         private EditTile? editHover, editPressed;
@@ -53,8 +56,7 @@ namespace Trazo {
         private float editReveal, revealFrom, revealTo;
         private bool editClosing;
         private readonly System.Diagnostics.Stopwatch revealClock = new();
-        private volatile bool revealRunning;
-        private int revealFramePending;
+        private FrameLoop? revealFrames;
         // Dónde está cada botón en la barra real (por su posición en ToolbarLayout.Visible), los tres puntos y la propia
         // barra: de ahí salen los botones al entrar en la edición y ahí vuelven al salir
         private readonly Dictionary<int, Rectangle> realTiles = new();
@@ -78,7 +80,7 @@ namespace Trazo {
         /// <summary>Coloca la barra real (aunque esté oculta) con los botones de ahora y apunta dónde queda cada uno.</summary>
         private void MeasureRealToolbar() {
             ApplyToolbarLayout();
-            toolbar.Bounds = ToolbarBounds(toolbar.PreferredSize);
+            toolbar.Bounds = ToolbarsBounds().toolbar;
             toolbar.PerformLayout();
             realBar = toolbar.Bounds;
 
@@ -102,10 +104,11 @@ namespace Trazo {
             CommitText();
             customizing = true;
             resetIcon = Icons.Create(IconKind.Update, iconSize, Icons.LightInk);
+            addSeparatorIcon = Icons.Create(IconKind.AddSeparator, iconSize, Icons.LightInk);
             doneIcon = Icons.Create(IconKind.Check, iconSize, Icons.LightInk);
             editClosing = false;
             MeasureRealToolbar();
-            toolbar.Visible = false;
+            ToolbarsVisible = false;
             LayoutCustomizer();
             Reveal(1);
         }
@@ -123,49 +126,48 @@ namespace Trazo {
             MeasureRealToolbar();
             toolbarBackdrop?.Dispose();
             toolbarBackdrop = CreateBlurredBackdrop(EditBackdropRect);
+            UpdateGuidesTrack();
             Reveal(0);
         }
 
-        private const int RevealMs = 280;
+        /// <summary>
+        /// Camino del recuadro de las guías entre su sitio junto a la barra real y junto a la barra en edición,
+        /// con el fondo difuminado de todo ese camino para pintarlo mientras se mueve.
+        /// </summary>
+        private void UpdateGuidesTrack() {
+            Invalidate(Rectangle.Inflate(guidesTrack, 2, 2));
+            guidesTrack = Rectangle.Union(GuidesBoxLeftOf(realBar), GuidesBoxLeftOf(editBar));
+            guidesTrackBackdrop?.Dispose();
+            guidesTrackBackdrop = CreateBlurredBackdrop(guidesTrack);
+        }
+
+        /// <summary>El recuadro de las guías, pintado junto a la barra en edición mientras cambia de tamaño (el real está oculto).</summary>
+        private void DrawGuidesBox(Graphics g, Rectangle bar) {
+            Rectangle box = GuidesBoxLeftOf(bar);
+            using (var edge = new Pen(GlassEdge, 1f)) DrawGlass(g, box, guidesTrackBackdrop, 205, edge, guidesTrack.Location);
+            Image icon = guidesButton.Image;
+            g.DrawImage(icon, box.X + (box.Width - icon.Width) / 2, box.Y + (box.Height - icon.Height) / 2, icon.Width, icon.Height);
+        }
 
         /// <summary>Anima la entrada (1) o la salida (0) desde donde esté, aunque se invierta a medias.</summary>
         private void Reveal(float to) {
             revealFrom = editReveal;
             revealTo = to;
             revealClock.Restart();
-            if (revealRunning) return;
-            // Un fotograma por cada refresco de la pantalla (los temporizadores de Windows no bajan de unos 15 ms,
-            // muy poco para pantallas de 120 Hz o más): un hilo espera al compositor y pide cada fotograma a la ventana
-            revealRunning = true;
-            new Thread(RevealLoop) { IsBackground = true, Name = "Trazo: animación de la barra" }.Start();
-        }
-
-        private void RevealLoop() {
-            while (revealRunning) {
-                // Sin composición de escritorio DwmFlush no espera: entonces, unos 120 fotogramas por segundo
-                if (NativeMethods.DwmFlush() != 0) Thread.Sleep(8);
-                if (!revealRunning || Interlocked.Exchange(ref revealFramePending, 1) == 1) continue;
-                try {
-                    BeginInvoke(new Action(RevealTick));
-                } catch (InvalidOperationException) {
-                    return;  // La ventana ya se ha cerrado
-                }
-            }
+            revealFrames ??= new FrameLoop(this, "Trazo: animación de la barra", RevealTick);
+            revealFrames.Start();
         }
 
         private void StopReveal() {
-            revealRunning = false;
+            revealFrames?.Stop();
             revealLayer?.Dispose();
             revealLayer = null;
         }
 
         private void RevealTick() {
-            Volatile.Write(ref revealFramePending, 0);
-            if (!revealRunning) return;
-            double duration = Math.Max(1, RevealMs * Math.Abs(revealTo - revealFrom));
+            double duration = Math.Max(1, FrameLoop.DurationMs * Math.Abs(revealTo - revealFrom));
             double p = Math.Min(1, revealClock.Elapsed.TotalMilliseconds / duration);
-            double eased = 1 - Math.Pow(1 - p, 3);
-            editReveal = (float)(revealFrom + (revealTo - revealFrom) * eased);
+            editReveal = (float)(revealFrom + (revealTo - revealFrom) * FrameLoop.EaseOut(p));
             Invalidate(CustomizerBounds);
             // Se pinta ya, sin esperar a que Windows lo haga cuando le venga bien: el movimiento sale más regular
             Update();
@@ -181,7 +183,7 @@ namespace Trazo {
             DisposeCustomizerImages();
             ApplyToolbarLayout();
             PositionToolbar();
-            toolbar.Visible = true;
+            ToolbarsVisible = true;
             PlaceMoveHandle();
             Cursor = ToolCursor;
         }
@@ -190,8 +192,10 @@ namespace Trazo {
             StopReveal();
             hiddenBackdrop?.Dispose();
             resetIcon?.Dispose();
+            addSeparatorIcon?.Dispose();
             doneIcon?.Dispose();
-            hiddenBackdrop = resetIcon = doneIcon = null;
+            guidesTrackBackdrop?.Dispose();
+            hiddenBackdrop = resetIcon = doneIcon = addSeparatorIcon = guidesTrackBackdrop = null;
         }
 
         /// <summary>Cada cambio se guarda y se ve al momento.</summary>
@@ -214,7 +218,7 @@ namespace Trazo {
         private Rectangle CustomizerBounds {
             get {
                 Rectangle bounds = Rectangle.Empty;
-                foreach (Rectangle r in new[] { editBar, hiddenBar, realBar }) {
+                foreach (Rectangle r in new[] { editBar, hiddenBar, realBar, guidesTrack }) {
                     if (!r.IsEmpty) bounds = bounds.IsEmpty ? r : Rectangle.Union(bounds, r);
                 }
                 return Rectangle.Inflate(bounds, 2, 2);
@@ -245,27 +249,31 @@ namespace Trazo {
             editBar = ToolbarBounds(new Size(pad.Horizontal + bar.Sum(t => TileWidth(t.Key)), height));
             AddTiles(bar, editBar.X + pad.Left, editBar.Y + pad.Top, height - pad.Vertical);
 
+            // Debajo, dos recuadros separados como el de las guías: los botones ocultos y, a su derecha,
+            // añadir separador, restablecer y terminar
             var hidden = toolbarLayout.Hidden.Select((key, i) => (Key: key, Zone: EditZone.Hidden, Index: i)).ToList();
             var tools = new[] { AddSeparatorKey, ResetKey, DoneKey }.Select(key => (Key: key, Zone: EditZone.Tools, Index: -1)).ToList();
-            int gap = S(6), divider = S(9);
+            int gap = S(6);
             int hiddenContent = hidden.Count > 0 ? hidden.Sum(t => TileWidth(t.Key)) : TextRenderer.MeasureText(EmptyHint, cards.Label).Width + S(16);
-            int width = pad.Horizontal + hiddenContent + divider + tools.Sum(t => TileWidth(t.Key));
+            int hiddenWidth = pad.Horizontal + hiddenContent, toolsWidth = pad.Horizontal + tools.Sum(t => TileWidth(t.Key));
+            int width = hiddenWidth + ToolbarGap + toolsWidth;
             Rectangle area = ScreenAreaFor(selection);
             int y = editBar.Bottom + gap + height <= area.Bottom ? editBar.Bottom + gap : editBar.Top - gap - height;
             int x = MathUtil.Clamp(editBar.Right - width, area.Left, area.Right - width);
             hiddenBar = new Rectangle(x, y, width, height);
+            hiddenBox = new Rectangle(x, y, hiddenWidth, height);
+            toolsBox = new Rectangle(hiddenBar.Right - toolsWidth, y, toolsWidth, height);
 
-            int top = hiddenBar.Y + pad.Top, itemHeight = height - pad.Vertical;
-            int left = hiddenBar.X + pad.Left;
-            AddTiles(hidden, left, top, itemHeight);
-            emptyHintRect = new Rectangle(left, top, hiddenContent, itemHeight);
-            hiddenDividerX = left + hiddenContent + divider / 2;
-            AddTiles(tools, left + hiddenContent + divider, top, itemHeight);
+            int top = y + pad.Top, itemHeight = height - pad.Vertical;
+            AddTiles(hidden, hiddenBox.X + pad.Left, top, itemHeight);
+            emptyHintRect = new Rectangle(hiddenBox.X + pad.Left, top, hiddenContent, itemHeight);
+            AddTiles(tools, toolsBox.X + pad.Left, top, itemHeight);
 
             toolbarBackdrop?.Dispose();
             toolbarBackdrop = CreateBlurredBackdrop(EditBackdropRect);
             hiddenBackdrop?.Dispose();
             hiddenBackdrop = CreateBlurredBackdrop(hiddenBar);
+            UpdateGuidesTrack();
             revealLayer?.Dispose();
             revealLayer = null;
             Invalidate(CustomizerBounds);
@@ -380,7 +388,7 @@ namespace Trazo {
             int reach = S(16);
             EditZone? zone = null;
             int best = int.MaxValue;
-            foreach ((EditZone z, Rectangle r) in new[] { (EditZone.Bar, editBar), (EditZone.Hidden, hiddenBar) }) {
+            foreach ((EditZone z, Rectangle r) in new[] { (EditZone.Bar, editBar), (EditZone.Hidden, hiddenBox) }) {
                 if (!Rectangle.Inflate(r, reach, reach).Contains(p)) continue;
                 int distance = Math.Abs(p.Y - (r.Top + r.Height / 2));
                 if (distance < best) (zone, best) = (z, distance);
@@ -437,10 +445,13 @@ namespace Trazo {
             float t = editReveal;
             Color edgeColor = Color.FromArgb(Mix(GlassEdge.A, SettingsForm.AccentLine.A, t), Mix(GlassEdge.R, SettingsForm.AccentLine.R, t),
                                              Mix(GlassEdge.G, SettingsForm.AccentLine.G, t), Mix(GlassEdge.B, SettingsForm.AccentLine.B, t));
-            // La barra pasa del tamaño de la real al de la edición, y sus botones de su sitio en una al de la otra
+            // La barra pasa del tamaño de la real al de la edición, y sus botones de su sitio en una al de la otra;
+            // el recuadro de las guías la acompaña por la izquierda
+            Rectangle bar = Lerp(realBar, editBar, t);
             using (var marked = new Pen(edgeColor, (1 + 0.5f * t) * scale)) {
-                DrawGlass(g, Lerp(realBar, editBar, t), toolbarBackdrop, 205, marked, EditBackdropRect.Location);
+                DrawGlass(g, bar, toolbarBackdrop, 205, marked, EditBackdropRect.Location);
             }
+            DrawGuidesBox(g, bar);
             DrawEditTiles(g, bar: true);
 
             if (editDragging && editPressed != null) {
@@ -487,7 +498,10 @@ namespace Trazo {
 
         /// <summary>Barra de los ocultos, más opaca y con los iconos apagados.</summary>
         private void DrawHiddenLayer(Graphics g) {
-            using (var edge = new Pen(GlassEdge, 1f)) DrawGlass(g, hiddenBar, hiddenBackdrop, 240, edge);
+            using (var edge = new Pen(GlassEdge, 1f)) {
+                DrawGlass(g, hiddenBox, hiddenBackdrop, 240, edge, hiddenBar.Location);
+                DrawGlass(g, toolsBox, hiddenBackdrop, 240, edge, hiddenBar.Location);
+            }
             if (toolbarLayout.Hidden.Count == 0) {
                 // Con GDI+ y no con TextRenderer: también se ve bien en la imagen transparente de la animación
                 g.TextRenderingHint = TextRenderingHint.AntiAlias;
@@ -495,7 +509,6 @@ namespace Trazo {
                 using var format = new StringFormat { Alignment = StringAlignment.Center, LineAlignment = StringAlignment.Center };
                 g.DrawString(EmptyHint, cards.Label, brush, emptyHintRect, format);
             }
-            DrawSeparatorLine(g, hiddenDividerX, hiddenBar.Y, hiddenBar.Height, 1f);
             DrawEditTiles(g, bar: false);
         }
 
@@ -540,20 +553,12 @@ namespace Trazo {
                 DrawSeparatorLine(g, r.X + r.Width / 2, r.Y, r.Height, opacity);
                 return;
             }
-            if (key == AddSeparatorKey) {
-                // Una línea de separador con un + al lado
-                int cx = r.X + r.Width / 2, cy = r.Y + r.Height / 2, arm = S(3);
-                DrawSeparatorLine(g, cx - S(4), r.Y, r.Height, 2.5f);
-                using var pen = new Pen(Icons.LightInk, 1.6f * scale) { StartCap = LineCap.Round, EndCap = LineCap.Round };
-                g.DrawLine(pen, cx + S(4) - arm, cy, cx + S(4) + arm, cy);
-                g.DrawLine(pen, cx + S(4), cy - arm, cx + S(4), cy + arm);
-                return;
-            }
 
             toolbarItems.TryGetValue(key, out ToolStripItem? item);
             Image? image = key switch {
                 MoreKey => customizeButton.Image,
                 ResetKey => resetIcon,
+                AddSeparatorKey => addSeparatorIcon,
                 DoneKey => doneIcon,
                 _ => item?.Image,
             };
@@ -590,7 +595,7 @@ namespace Trazo {
         /// <summary>Línea clara donde caerá el botón arrastrado.</summary>
         private void DrawDropCaret(Graphics g, EditZone zone, int index) {
             List<EditTile> tiles = editTiles.Where(t => t.Zone == zone).ToList();
-            Rectangle bar = zone == EditZone.Bar ? editBar : hiddenBar;
+            Rectangle bar = zone == EditZone.Bar ? editBar : hiddenBox;
             int x = index < tiles.Count ? tiles[index].Rect.Left
                 : tiles.Count > 0 ? tiles[tiles.Count - 1].Rect.Right
                 : bar.X + toolbar.Padding.Left;

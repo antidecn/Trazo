@@ -41,6 +41,17 @@ namespace Trazo {
             }
         }
 
+        /// <summary>Modo claro u oscuro de la barra de tareas (independiente del de las aplicaciones).</summary>
+        public static bool IsTaskbarLight() {
+            try {
+                using Microsoft.Win32.RegistryKey? key = Microsoft.Win32.Registry.CurrentUser.OpenSubKey(@"Software\Microsoft\Windows\CurrentVersion\Themes\Personalize");
+                // Sin el valor (Windows antiguos), la barra de tareas es oscura
+                return key?.GetValue("SystemUsesLightTheme") is int value && value != 0;
+            } catch {
+                return false;
+            }
+        }
+
         public static GraphicsPath RoundedRect(Rectangle r, int radius) => RoundedRect((RectangleF)r, radius);
 
         public static GraphicsPath RoundedRect(RectangleF r, float radius) {
@@ -56,6 +67,24 @@ namespace Trazo {
             path.AddArc(r.X, r.Bottom - d, d, d, 90, 90);
             path.CloseFigure();
             return path;
+        }
+
+        /// <summary>Brillo percibido de un color, de 0 a 255.</summary>
+        public static int Luma(Color c) => Luma(c.R, c.G, c.B);
+
+        public static int Luma(int r, int g, int b) => (r * 299 + g * 587 + b * 114) / 1000;
+
+        /// <summary>
+        /// Muestra de color redondeada, como las del selector de color: el borde es blanco y más grueso
+        /// en la elegida, blanco fino al pasar por encima y apenas visible en las demás.
+        /// </summary>
+        public static void DrawSwatch(Graphics g, Rectangle rect, Color color, bool chosen, bool hover, float scale) {
+            g.SmoothingMode = SmoothingMode.AntiAlias;
+            using GraphicsPath path = RoundedRect(new RectangleF(rect.X + 0.5f, rect.Y + 0.5f, rect.Width - 1, rect.Height - 1), 5 * scale);
+            using (var b = new SolidBrush(color)) g.FillPath(b, path);
+            Color ink = chosen || hover ? Color.White : Color.FromArgb(70, 255, 255, 255);
+            using var pen = new Pen(ink, chosen ? 2f * scale : 1f);
+            g.DrawPath(pen, path);
         }
 
         /// <summary>Código #RRGGBB de un color (sin transparencia).</summary>
@@ -78,6 +107,11 @@ namespace Trazo {
     internal abstract class DarkDialog : Form {
 
         private readonly List<Font> fonts = new();
+        /// <summary>
+        /// El isotipo sin recuadro, como el de la bandeja: blanco o negro según el tema de la barra de tareas.
+        /// En la barra de título no se ve (<see cref="Ui.StyleDialog"/> la deja sin icono ni título).
+        /// </summary>
+        private readonly Icon taskbarIcon;
 
         protected DarkDialog() {
             BackColor = SettingsForm.Back;
@@ -86,11 +120,12 @@ namespace Trazo {
             MaximizeBox = false;
             MinimizeBox = false;
             StartPosition = FormStartPosition.CenterScreen;
+            taskbarIcon = Icons.TrayIcon(LogicalToDeviceUnits(32), Ui.IsTaskbarLight());
+            Icon = taskbarIcon;
         }
 
-        /// <summary>Fuente que se libera con la ventana.</summary>
-        protected Font NewFont(string family, float size, GraphicsUnit unit = GraphicsUnit.Point) {
-            var font = new Font(family, size, FontStyle.Regular, unit);
+        /// <summary>La fuente se libera con la ventana.</summary>
+        protected Font Keep(Font font) {
             fonts.Add(font);
             return font;
         }
@@ -103,6 +138,7 @@ namespace Trazo {
         protected override void Dispose(bool disposing) {
             if (disposing) {
                 foreach (Font f in fonts) f.Dispose();
+                taskbarIcon.Dispose();
             }
             base.Dispose(disposing);
         }
@@ -117,7 +153,8 @@ namespace Trazo {
         public static readonly Color Back = Color.FromArgb(28, 28, 30);
         private static readonly Color OkGreen = Color.FromArgb(90, 200, 120);
         private static readonly Color FootGray = Color.FromArgb(150, 150, 150);
-        private static readonly Color OcrBorder = Color.FromArgb(90, 0, 150, 255);
+        /// <summary>Borde fino de la tarjeta del texto leído: el mismo gris translúcido que el de las barras de cristal.</summary>
+        private static readonly Color CardEdge = Color.FromArgb(70, 255, 255, 255);
         private const TextFormatFlags BodyFlags =
             TextFormatFlags.WordBreak | TextFormatFlags.TextBoxControl | TextFormatFlags.EndEllipsis | TextFormatFlags.NoPrefix;
 
@@ -128,19 +165,21 @@ namespace Trazo {
 
         public CardStyle(float scale) {
             this.scale = scale;
-            Label = PixelFont("Segoe UI", 12);
-            title = PixelFont("Segoe UI Semibold", 12);
-            body = PixelFont("Segoe UI", 13.5f);
-            foot = PixelFont("Segoe UI", 11);
+            Label = UiFont.Text(12f * scale, GraphicsUnit.Pixel);
+            title = UiFont.Title(12f * scale, GraphicsUnit.Pixel);
+            body = UiFont.Text(13.5f * scale, GraphicsUnit.Pixel);
+            foot = UiFont.Text(11f * scale, GraphicsUnit.Pixel);
         }
-
-        private Font PixelFont(string family, float pixels) => new(family, pixels * scale, FontStyle.Regular, GraphicsUnit.Pixel);
 
         private int Px(float logical) => (int)(logical * scale);
         private int Pad => Px(14);
         private int SwatchSize => Px(26);
         private int TitleHeight => Px(24);
         private int FootHeight => Px(20);
+
+        /// <summary>Radio de las esquinas de los avisos de una línea y de la tarjeta del texto leído.</summary>
+        public int MessageRadius => Px(8);
+        public int OcrRadius => Px(10);
 
         /// <summary>Arriba y centrado en <paramref name="area"/>, el sitio de todos los avisos.</summary>
         public Rectangle TopCenter(Rectangle area, Size size) {
@@ -160,7 +199,7 @@ namespace Trazo {
 
         public void DrawMessage(Graphics g, Rectangle r, string message, Color? swatch, Color back) {
             g.SmoothingMode = SmoothingMode.AntiAlias;
-            using (GraphicsPath path = Ui.RoundedRect(r, Px(8)))
+            using (GraphicsPath path = Ui.RoundedRect(r, MessageRadius))
             using (var brush = new SolidBrush(back)) {
                 g.FillPath(brush, path);
             }
@@ -190,10 +229,11 @@ namespace Trazo {
         /// <param name="hint">Añadido al pie (por ejemplo, cómo ocultar la tarjeta); null si no hace falta.</param>
         public void DrawOcr(Graphics g, Rectangle r, string text, string? hint, Color back) {
             g.SmoothingMode = SmoothingMode.AntiAlias;
-            using (GraphicsPath path = Ui.RoundedRect(new RectangleF(r.X + 0.5f, r.Y + 0.5f, r.Width - 1.5f, r.Height - 1.5f), Px(10))) {
+            // Medio píxel hacia dentro y con el radio medio píxel menor: concéntrico con el borde de la tarjeta
+            using (GraphicsPath path = Ui.RoundedRect(new RectangleF(r.X + 0.5f, r.Y + 0.5f, r.Width - 1, r.Height - 1), OcrRadius - 0.5f)) {
                 using var brush = new SolidBrush(back);
                 g.FillPath(brush, path);
-                using var border = new Pen(OcrBorder, 1);
+                using var border = new Pen(CardEdge, 1);
                 g.DrawPath(border, path);
             }
 

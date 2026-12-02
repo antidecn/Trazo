@@ -21,7 +21,19 @@ namespace Trazo {
         public abstract bool HitTest(Point p);
         public abstract void Offset(int dx, int dy);
 
+        /// <summary>Se ha quedado tan pequeño (al dibujarlo o al redimensionarlo) que no se conserva.</summary>
+        public virtual bool TooSmall => false;
+
+        /// <summary>Termina de dibujarse: suelta lo que solo hacía falta mientras se pintaba.</summary>
+        public virtual void Finish() { }
+
         public Shape Clone() => (Shape)MemberwiseClone();
+
+        /// <summary>Si el punto cae sobre el trazo de <paramref name="path"/> (de ese grosor), con margen para acertar con el ratón.</summary>
+        protected static bool OnOutline(GraphicsPath path, Point p, float strokeWidth) {
+            using var pen = new Pen(Color.Black, strokeWidth + HitTolerance * 2);
+            return path.IsOutlineVisible(p, pen);
+        }
 
         protected Pen CreatePen() => new(Stroke, Width) { LineJoin = LineJoin.Round, StartCap = LineCap.Round, EndCap = LineCap.Round };
 
@@ -36,12 +48,13 @@ namespace Trazo {
         /// <summary>
         /// Triángulo de la punta de una flecha que llega a <paramref name="tip"/> desde <paramref name="from"/>;
         /// null si los dos puntos coinciden. <paramref name="length"/> es lo que mide la punta: el trazo debe
-        /// acabar ahí para que no asome por delante.
+        /// acabar ahí para que no asome por delante. La punta no pasa de <paramref name="room"/>, lo que mide
+        /// la flecha entera (en una flecha de varios tramos puede ser más larga que el último).
         /// </summary>
-        protected PointF[]? ArrowHead(PointF from, PointF tip, out float length) {
+        protected PointF[]? ArrowHead(PointF from, PointF tip, float room, out float length) {
             float dx = tip.X - from.X, dy = tip.Y - from.Y;
             float len = (float)Math.Sqrt(dx * dx + dy * dy);
-            length = Math.Min(HeadLength, len);
+            length = Math.Min(HeadLength, room);
             if (len < 1) return null;
 
             float ux = dx / len, uy = dy / len;
@@ -60,19 +73,25 @@ namespace Trazo {
         }
     }
 
-    /// <summary>Figura definida por dos esquinas (rectángulo, elipse).</summary>
-    internal abstract class BoxShape : Shape {
+    /// <summary>Figura definida por dos puntos: las esquinas de un rectángulo o elipse, o los extremos de una flecha o línea.</summary>
+    internal abstract class TwoPointShape : Shape {
 
         public Point Start { get; set; }
         public Point End { get; set; }
-
-        public Rectangle Rect => MathUtil.Normalize(Start, End);
-        public override Rectangle Bounds => Padded(Rect);
 
         public override void Offset(int dx, int dy) {
             Start = new Point(Start.X + dx, Start.Y + dy);
             End = new Point(End.X + dx, End.Y + dy);
         }
+    }
+
+    /// <summary>Figura definida por dos esquinas (rectángulo, elipse).</summary>
+    internal abstract class BoxShape : TwoPointShape {
+
+        public Rectangle Rect => MathUtil.Normalize(Start, End);
+        public override Rectangle Bounds => Padded(Rect);
+
+        public override bool TooSmall => Rect.Width < 3 || Rect.Height < 3;
 
         protected abstract void AddToPath(GraphicsPath path, Rectangle r);
 
@@ -94,9 +113,7 @@ namespace Trazo {
             if (r.Width < 1 || r.Height < 1) return false;
             using var path = new GraphicsPath();
             AddToPath(path, r);
-            if (Fill != null && path.IsVisible(p)) return true;
-            using var pen = new Pen(Color.Black, Width + HitTolerance * 2);
-            return path.IsOutlineVisible(p, pen);
+            return Fill != null && path.IsVisible(p) || OnOutline(path, p, Width);
         }
     }
 
@@ -109,23 +126,30 @@ namespace Trazo {
     }
 
     /// <summary>Figura definida por dos extremos (flecha, línea).</summary>
-    internal abstract class SegmentShape : Shape {
-
-        public Point Start { get; set; }
-        public Point End { get; set; }
+    internal abstract class SegmentShape : TwoPointShape {
 
         public override Rectangle Bounds => Padded(MathUtil.Normalize(Start, End));
 
-        public override void Offset(int dx, int dy) {
-            Start = new Point(Start.X + dx, Start.Y + dy);
-            End = new Point(End.X + dx, End.Y + dy);
-        }
+        public override bool TooSmall => MathUtil.Distance(Start, End) < 5;
 
         public override bool HitTest(Point p) {
             using var path = new GraphicsPath();
             path.AddLine(Start, End);
-            using var pen = new Pen(Color.Black, Width + HitTolerance * 2);
-            return path.IsOutlineVisible(p, pen);
+            return OnOutline(path, p, Width);
+        }
+    }
+
+    /// <summary>Figura definida por un recorrido de varios puntos (flecha pintada, subrayado).</summary>
+    internal abstract class PolylineShape : Shape {
+
+        /// <summary>Puntos del recorrido, del principio al final.</summary>
+        public Point[] Points { get; protected set; } = Array.Empty<Point>();
+
+        protected float TotalLength => (float)MathUtil.PathLength(Points);
+
+        public override void Offset(int dx, int dy) {
+            // Copia nueva: las copias para deshacer comparten la anterior
+            Points = Points.Select(p => new Point(p.X + dx, p.Y + dy)).ToArray();
         }
     }
 
@@ -134,6 +158,101 @@ namespace Trazo {
             if (Start == End) return;
             using var pen = CreatePen();
             g.DrawLine(pen, Start, End);
+        }
+    }
+
+    /// <summary>
+    /// Trazo de rotulador fluorescente. Tiñe la captura original multiplicando su color, como la tinta de un
+    /// subrayador: lo claro toma el color y el texto oscuro sigue nítido. Se pinta debajo del resto de elementos
+    /// (también del pixelado, para no destapar lo que oculta). Se pinta a mano alzada, o recto con Mayús.
+    /// </summary>
+    internal sealed class HighlighterShape : PolylineShape {
+
+        /// <summary>Colores del desplegable; el usuario puede añadir uno propio.</summary>
+        public static readonly Color[] Pastels = {
+            Color.FromArgb(255, 236, 130),   // amarillo
+            Color.FromArgb(180, 236, 160),   // verde
+            Color.FromArgb(255, 190, 220),   // rosa
+            Color.FromArgb(170, 215, 255),   // azul
+        };
+
+        /// <summary>Lo ancho que es el trazo respecto al grosor elegido: el de una línea de texto.</summary>
+        private const float ThicknessFactor = 6;
+
+        public HighlighterShape(Bitmap source, Point start) {
+            this.source = source;
+            trace = new List<Point> { start };
+            Points = new[] { start, start };
+        }
+
+        private readonly Bitmap source;
+
+        public Point Start => Points[0];
+
+        // Todo lo pintado a mano mientras se pinta: con Mayús se muestra recto, pero al soltarla vuelve el trazo a mano
+        private List<Point>? trace;
+
+        /// <summary>Añade un punto al trazo; con <paramref name="straightEnd"/>, el trazo es recto del origen a ese punto.</summary>
+        public void AddPoint(Point p, Point? straightEnd) {
+            if (trace == null) return;
+            // Los puntos casi repetidos no aportan nada al trazo
+            if (MathUtil.Distance(p, trace[trace.Count - 1]) >= 2) trace.Add(p);
+            Points = straightEnd is Point end ? new[] { trace[0], end } : trace.ToArray();
+        }
+
+        /// <summary>Termina de pintar: el trazo a mano ya no hace falta.</summary>
+        public override void Finish() => trace = null;
+
+        public override bool TooSmall => TotalLength < 5;
+
+        private float Thickness => Width * ThicknessFactor;
+
+        private Pen CreateMarker() => new(Color.Black, Thickness) {
+            StartCap = LineCap.Square, EndCap = LineCap.Square, LineJoin = LineJoin.Round,
+        };
+
+        private GraphicsPath CreateLine() {
+            var path = new GraphicsPath();
+            path.AddLines(Points);
+            return path;
+        }
+
+        public override Rectangle Bounds {
+            get {
+                Rectangle r = MathUtil.BoundingBox(Points);
+                // Las puntas cuadradas sobresalen medio grosor por cada extremo (más en diagonal)
+                int pad = (int)Math.Ceiling(Thickness * 0.75f) + 2;
+                r.Inflate(pad, pad);
+                return r;
+            }
+        }
+
+        public override bool HitTest(Point p) {
+            using GraphicsPath path = CreateLine();
+            return OnOutline(path, p, Thickness);
+        }
+
+        public override void Draw(Graphics g) {
+            if (TooSmall) return;
+            using GraphicsPath path = CreateLine();
+            using (Pen marker = CreateMarker()) path.Widen(marker);
+            // Donde el trazo se cruza consigo mismo también se rellena (con el modo por defecto quedarían huecos)
+            path.FillMode = FillMode.Winding;
+
+            Rectangle r = Rectangle.Intersect(Rectangle.Ceiling(path.GetBounds()), new Rectangle(Point.Empty, source.Size));
+            if (r.Width < 1 || r.Height < 1) return;
+            // Cada canal de la captura multiplicado por el del color
+            using var attrs = new ImageAttributes();
+            attrs.SetColorMatrix(new ColorMatrix(new[] {
+                new[] { Stroke.R / 255f, 0, 0, 0, 0 },
+                new[] { 0, Stroke.G / 255f, 0, 0, 0 },
+                new[] { 0, 0, Stroke.B / 255f, 0, 0 },
+                new[] { 0f, 0, 0, 1, 0 },
+                new[] { 0f, 0, 0, 0, 1 },
+            }));
+            using var brush = new TextureBrush(source, r, attrs);
+            brush.TranslateTransform(r.X, r.Y);
+            g.FillPath(brush, path);
         }
     }
 
@@ -149,7 +268,7 @@ namespace Trazo {
         }
 
         public override void Draw(Graphics g) {
-            PointF[]? head = ArrowHead(Start, End, out _);
+            PointF[]? head = ArrowHead(Start, End, (float)MathUtil.Distance(Start, End), out _);
             if (head == null) return;
             // Hasta el centro de la base de la punta
             var baseCenter = new PointF((head[1].X + head[2].X) / 2, (head[1].Y + head[2].Y) / 2);
@@ -164,30 +283,68 @@ namespace Trazo {
     /// Flecha pintada a mano: el recorrido se endereza en tramos rectos (horizontales y verticales
     /// si se acercan a ellos) unidos en ángulo recto o con esquinas redondeadas.
     /// </summary>
-    internal sealed class PathArrowShape : Shape {
+    internal sealed class PathArrowShape : PolylineShape {
 
-        /// <summary>Vértices del recorrido ya enderezado, del origen a la punta.</summary>
-        public Point[] Points { get; private set; }
+        // Points: vértices del recorrido ya enderezado, del origen a la punta
         public bool Rounded { get; set; }
 
-        // Trazo a mano mientras se pinta (no se muestra: solo sirve para calcular el recorrido); se descarta al terminar
+        // Mientras se pinta (se descarta al terminar): el trazo a mano, que no se muestra y solo sirve para calcular
+        // el recorrido; el origen y las esquinas ya fijadas; y desde qué punto del trazo se calcula el resto
         private List<Point>? trace;
+        private List<Point>? settled;
+        private int settledFrom;
 
         public PathArrowShape(Point start) {
             trace = new List<Point> { start };
+            settled = new List<Point> { start };
             Points = new[] { start, start };
         }
 
         private float CornerRadius => 14 + Width * 3;
 
+        /// <summary>
+        /// Añade un punto al trazo y recalcula el recorrido. Solo se recalcula lo que va desde la última esquina fijada:
+        /// una esquina se fija cuando el trazo ya ha girado otra vez más allá, para que la flecha no cambie de forma
+        /// de golpe en lo ya dibujado.
+        /// </summary>
         public void AddPoint(Point p, bool axisOnly) {
-            if (trace == null) return;
+            if (trace == null || settled == null) return;
             trace.Add(p);
-            Points = PathRouter.Route(trace, axisOnly);
+
+            Point corner = settled[settled.Count - 1];
+            int fixedCorners = settled.Count - 1;
+            var rest = new List<Point> { corner };
+            rest.AddRange(trace.Skip(settledFrom + 1));
+            double eps = PathRouter.Tolerance(trace);
+            // Tras una esquina fijada, todo horizontal o vertical: una diagonal solo vale como flecha de un tramo
+            Point[] route = PathRouter.Route(rest, axisOnly || fixedCorners > 0, PathRouter.MaxCorners - fixedCorners, eps);
+
+            var pts = settled.Take(fixedCorners).Concat(route).ToList();
+            PathRouter.Clean(pts);
+            Points = pts.Count >= 2 ? pts.ToArray() : new[] { corner, p };
+
+            // Con dos esquinas o más y el último tramo bien encaminado, la primera ya no va a cambiar
+            if (route.Length >= 4 && MathUtil.Distance(route[route.Length - 2], route[route.Length - 1]) >= eps * 3) {
+                settled.Add(route[1]);
+                settledFrom = NearestIndex(trace, route[1], settledFrom);
+            }
+        }
+
+        private static int NearestIndex(List<Point> pts, Point target, int from) {
+            int best = from;
+            double min = double.MaxValue;
+            for (int i = from; i < pts.Count; i++) {
+                double d = MathUtil.Distance(pts[i], target);
+                if (d < min) { min = d; best = i; }
+            }
+            return best;
         }
 
         /// <summary>Termina de pintar: el trazo a mano ya no hace falta.</summary>
-        public void Finish() => trace = null;
+        public override void Finish() {
+            trace = null;
+            settled = null;
+        }
 
         // Edición de un punto clave: recorrido al empezar a arrastrar y qué tramos eran horizontales o verticales
         private Point[]? editOrigin;
@@ -234,37 +391,25 @@ namespace Trazo {
             if (pts.Count >= 2) Points = pts.ToArray();
         }
 
-        public bool TooSmall {
-            get {
-                double length = 0;
-                for (int i = 1; i < Points.Length; i++) length += MathUtil.Distance(Points[i - 1], Points[i]);
-                return length < 8;
-            }
-        }
+        public override bool TooSmall => TotalLength < 8;
 
         public override Rectangle Bounds {
             get {
-                Rectangle r = Rectangle.FromLTRB(Points.Min(p => p.X), Points.Min(p => p.Y), Points.Max(p => p.X), Points.Max(p => p.Y));
+                Rectangle r = MathUtil.BoundingBox(Points);
                 int pad = (int)Math.Ceiling(Math.Max(HeadLength, Width)) + 2;
                 r.Inflate(pad, pad);
                 return r;
             }
         }
 
-        public override void Offset(int dx, int dy) {
-            // Copia nueva: las copias para deshacer comparten la anterior
-            Points = Points.Select(p => new Point(p.X + dx, p.Y + dy)).ToArray();
-        }
-
         public override bool HitTest(Point p) {
             using GraphicsPath path = BuildPath(0);
-            if (path.PointCount < 2) return false;
-            using var pen = new Pen(Color.Black, Width + HitTolerance * 2);
-            return path.IsOutlineVisible(p, pen);
+            return path.PointCount >= 2 && OnOutline(path, p, Width);
         }
 
         public override void Draw(Graphics g) {
-            PointF[]? head = ArrowHead(Points[Points.Length - 2], Points[Points.Length - 1], out float length);
+            // Aunque el último tramo sea corto, la punta mantiene su tamaño
+            PointF[]? head = ArrowHead(Points[Points.Length - 2], Points[Points.Length - 1], TotalLength, out float length);
             if (head == null) return;
             using (GraphicsPath path = BuildPath(length))
             using (Pen pen = CreatePen()) {
@@ -328,7 +473,7 @@ namespace Trazo {
         private const double SnapDegrees = 20;
 
         /// <summary>Esquinas como máximo, para que la flecha siga siendo sencilla.</summary>
-        private const int MaxCorners = 4;
+        public const int MaxCorners = 4;
 
         /// <summary>Lo más que puede girar el recorrido en una esquina, con margen sobre el ángulo recto.</summary>
         private const double MaxTurnDegrees = 115;
@@ -338,8 +483,19 @@ namespace Trazo {
 
         private enum Dir { H, V, Diagonal }
 
+        /// <summary>
+        /// Cuánto puede separarse el trazo de un tramo recto sin que cuente como esquina. Crece con el tamaño
+        /// del trazo: un temblor en un trazo grande no es una esquina.
+        /// </summary>
+        public static double Tolerance(IReadOnlyList<Point> pts) {
+            double diag = MathUtil.Distance(new Point(pts.Min(p => p.X), pts.Min(p => p.Y)), new Point(pts.Max(p => p.X), pts.Max(p => p.Y)));
+            return Math.Max(6, Math.Min(28, diag * 0.06));
+        }
+
         /// <param name="axisOnly">Todos los tramos horizontales o verticales, sin diagonales.</param>
-        public static Point[] Route(IReadOnlyList<Point> raw, bool axisOnly) {
+        /// <param name="maxCorners">Esquinas como máximo (menos si parte de la flecha ya está fijada).</param>
+        /// <param name="eps">Tolerancia de <see cref="Tolerance"/>, calculada sobre el trazo entero.</param>
+        public static Point[] Route(IReadOnlyList<Point> raw, bool axisOnly, int maxCorners, double eps) {
             Point start = raw[0], end = raw[raw.Count - 1];
             var pts = new List<Point> { start };
             foreach (Point p in raw.Skip(1)) {
@@ -348,14 +504,10 @@ namespace Trazo {
             if (pts[pts.Count - 1] != end) pts.Add(end);
             if (pts.Count < 2) return new[] { start, end };
 
-            // La tolerancia crece con el tamaño del trazo: un temblor en un trazo grande no es una esquina
-            double diag = MathUtil.Distance(new Point(pts.Min(p => p.X), pts.Min(p => p.Y)), new Point(pts.Max(p => p.X), pts.Max(p => p.Y)));
-            double eps = Math.Max(6, Math.Min(28, diag * 0.06));
-
             List<Point> v = Simplify(pts, eps);
             RemoveShortSegments(v, eps * 1.5);
 
-            List<Dir> dirs = Reduce(v, axisOnly, eps);
+            List<Dir> dirs = Reduce(v, axisOnly, maxCorners, eps);
 
             // Las diagonales solo valen como flecha de un solo tramo. Si el recorrido tiene esquinas, una diagonal
             // suele ser un desliz del ratón: si casi todo es esa diagonal, queda una diagonal de origen a punta;
@@ -371,7 +523,7 @@ namespace Trazo {
                     v = new List<Point> { start, end };
                     dirs = Classify(v, axisOnly);
                 } else {
-                    dirs = Reduce(v, axisOnly: true, eps);
+                    dirs = Reduce(v, axisOnly: true, maxCorners, eps);
                 }
             }
 
@@ -406,15 +558,15 @@ namespace Trazo {
 
         /// <summary>
         /// Clasifica los tramos, une los consecutivos que van en la misma dirección y limita la forma:
-        /// como mucho MaxCorners esquinas, ninguna que gire más de un ángulo recto y no más de media vuelta
+        /// como mucho <paramref name="maxCorners"/> esquinas, ninguna que gire más de un ángulo recto y no más de media vuelta
         /// en total en un mismo sentido (nada de bucles ni círculos).
         /// </summary>
-        private static List<Dir> Reduce(List<Point> v, bool axisOnly, double eps) {
+        private static List<Dir> Reduce(List<Point> v, bool axisOnly, int maxCorners, double eps) {
             while (true) {
                 List<Dir> dirs = Classify(v, axisOnly);
                 if (MergeOnce(v, dirs, eps)) continue;
                 if (RemoveSharpTurn(v)) continue;
-                if (v.Count > MaxCorners + 2) {
+                if (v.Count > maxCorners + 2) {
                     RemoveLeastSignificant(v);
                     continue;
                 }
@@ -594,55 +746,44 @@ namespace Trazo {
         /// <summary>Lado de cada bloque, en píxeles de la captura.</summary>
         private const int BlockSize = 12;
 
-        public PixelateShape(Bitmap source) => this.source = source;
+        /// <param name="mosaic">La captura reducida a un píxel por bloque (<see cref="CreateMosaic"/>), compartida por todas las zonas.</param>
+        public PixelateShape(Bitmap mosaic) => this.mosaic = mosaic;
 
-        private readonly Bitmap source;
+        private readonly Bitmap mosaic;
 
-        // El resultado se reutiliza mientras no cambie la zona (se repinta a menudo).
-        // No se libera al sustituirlo: las copias para deshacer pueden seguir usándolo.
-        private Bitmap? cache;
-        private Rectangle cacheRect;
+        /// <summary>
+        /// Color medio de cada bloque de la captura (reducción de calidad alta). Se calcula una sola vez:
+        /// cada zona solo amplía su trozo, sin crear imágenes nuevas al arrastrar, y los bloques
+        /// quedan fijos al mover la zona o cambiarla de tamaño.
+        /// </summary>
+        public static Bitmap CreateMosaic(Bitmap source) {
+            int w = (source.Width + BlockSize - 1) / BlockSize, h = (source.Height + BlockSize - 1) / BlockSize;
+            var mosaic = new Bitmap(w, h, PixelFormat.Format32bppArgb);
+            using var g = Graphics.FromImage(mosaic);
+            using var attrs = new ImageAttributes();
+            // Sin esto, los bordes se mezclan con el exterior transparente y salen oscuros
+            attrs.SetWrapMode(WrapMode.TileFlipXY);
+            g.InterpolationMode = InterpolationMode.HighQualityBicubic;
+            g.PixelOffsetMode = PixelOffsetMode.HighQuality;
+            g.DrawImage(source, new Rectangle(0, 0, w, h), 0, 0, w * BlockSize, h * BlockSize, GraphicsUnit.Pixel, attrs);
+            return mosaic;
+        }
 
         protected override void AddToPath(GraphicsPath path, Rectangle r) => path.AddRectangle(r);
 
         public override void Draw(Graphics g) {
-            Rectangle r = Rectangle.Intersect(Rect, new Rectangle(Point.Empty, source.Size));
+            Rectangle r = Rectangle.Intersect(Rect, new Rectangle(0, 0, mosaic.Width * BlockSize, mosaic.Height * BlockSize));
             if (r.Width < 1 || r.Height < 1) return;
-            if (cache == null || cacheRect != r) {
-                cache = Pixelate(r);
-                cacheRect = r;
-            }
+            var src = new RectangleF((float)r.X / BlockSize, (float)r.Y / BlockSize, (float)r.Width / BlockSize, (float)r.Height / BlockSize);
             GraphicsState state = g.Save();
             g.CompositingMode = CompositingMode.SourceCopy;
             g.InterpolationMode = InterpolationMode.NearestNeighbor;
             g.PixelOffsetMode = PixelOffsetMode.Half;
-            g.DrawImage(cache, r, new Rectangle(Point.Empty, cache.Size), GraphicsUnit.Pixel);
+            g.DrawImage(mosaic, r, src, GraphicsUnit.Pixel);
             g.Restore(state);
         }
 
         public override bool HitTest(Point p) => Rect.Contains(p);
-
-        /// <summary>Color medio de cada bloque (reducción de calidad alta) ampliado sin suavizar.</summary>
-        private Bitmap Pixelate(Rectangle r) {
-            int w = (r.Width + BlockSize - 1) / BlockSize, h = (r.Height + BlockSize - 1) / BlockSize;
-            using var small = new Bitmap(w, h, PixelFormat.Format32bppArgb);
-            using (var g = Graphics.FromImage(small))
-            using (var attrs = new ImageAttributes()) {
-                // Sin esto, los bordes se mezclan con el exterior transparente y salen oscuros
-                attrs.SetWrapMode(WrapMode.TileFlipXY);
-                g.InterpolationMode = InterpolationMode.HighQualityBicubic;
-                g.PixelOffsetMode = PixelOffsetMode.HighQuality;
-                g.DrawImage(source, new Rectangle(0, 0, w, h), r.X, r.Y, r.Width, r.Height, GraphicsUnit.Pixel, attrs);
-            }
-
-            var result = new Bitmap(r.Width, r.Height, PixelFormat.Format32bppArgb);
-            using (var g = Graphics.FromImage(result)) {
-                g.InterpolationMode = InterpolationMode.NearestNeighbor;
-                g.PixelOffsetMode = PixelOffsetMode.Half;
-                g.DrawImage(small, new Rectangle(0, 0, w * BlockSize, h * BlockSize), new Rectangle(0, 0, w, h), GraphicsUnit.Pixel);
-            }
-            return result;
-        }
     }
 
     internal sealed class TextShape : Shape {
@@ -659,6 +800,18 @@ namespace Trazo {
         public string FontFamily { get; set; } = DefaultFontFamily;
         /// <summary>Altura de la fuente en píxeles de la captura.</summary>
         public float FontSize { get; set; } = 24;
+
+        /// <summary>
+        /// Ancho de la caja (sin márgenes) en el que se reparten las líneas, partiendo por palabras;
+        /// null mientras no se le haya dado uno: entonces cada línea ocupa lo que mida.
+        /// </summary>
+        public float? WrapWidth { get; set; }
+
+        /// <summary>Lo mínimo que se puede estrechar la caja: que quepa al menos una letra.</summary>
+        public float MinWrapWidth => FontSize;
+
+        /// <summary>Lo que ocupan los márgenes a lo ancho: Bounds.Width = ancho de la caja + esto.</summary>
+        public const float HorizontalPadding = Padding * 2;
 
         /// <summary>
         /// Negrita si la fuente la tiene (se lee mejor sobre capturas); si no, su estilo normal.
@@ -685,52 +838,107 @@ namespace Trazo {
 
         private static StringFormat CreateFormat() {
             var format = (StringFormat)StringFormat.GenericTypographic.Clone();
-            format.FormatFlags |= StringFormatFlags.MeasureTrailingSpaces;
+            // Las líneas las reparte Wrap: cada una se mide y se dibuja sola
+            format.FormatFlags |= StringFormatFlags.MeasureTrailingSpaces | StringFormatFlags.NoWrap;
             return format;
         }
 
-        private float LineHeight(Font font) => font.GetHeight(Measurer);
+        private static float MeasureWidth(string text, Font font) => text.Length == 0 ? 0 : Measurer.MeasureString(text, font, PointF.Empty, Format).Width;
 
-        private SizeF Measure() {
+        /// <summary>Una línea tal como se dibuja: dónde empieza en <see cref="Text"/> y lo que contiene.</summary>
+        private readonly struct Line {
+            public Line(int start, string content) {
+                Start = start;
+                Content = content;
+            }
+            public int Start { get; }
+            public string Content { get; }
+        }
+
+        private sealed class Layout {
+            public Layout(Line[] lines, float lineHeight, SizeF size) {
+                Lines = lines;
+                LineHeight = lineHeight;
+                Size = size;
+            }
+            public Line[] Lines { get; }
+            public float LineHeight { get; }
+            /// <summary>Con los márgenes.</summary>
+            public SizeF Size { get; }
+        }
+
+        // Lo último repartido: el tamaño se pide en cada repintado y medir crea una fuente, así que solo se vuelve
+        // a repartir si cambia el texto, la fuente o el ancho
+        private (string text, string family, float size, float? wrap, Layout layout)? measured;
+
+        private Layout GetLayout() {
+            if (measured is { } m && m.text == Text && m.family == FontFamily && m.size == FontSize && m.wrap == WrapWidth) return m.layout;
             using var font = CreateFont();
-            SizeF size = Text.Length == 0 ? new SizeF(FontSize * 0.5f, 0) : Measurer.MeasureString(Text, font, PointF.Empty, Format);
-            int lines = Text.Split('\n').Length;
-            float height = Math.Max(size.Height, lines * LineHeight(font));
-            return new SizeF(size.Width + Padding * 2, height + Padding * 2);
+            var lines = new List<Line>();
+            int start = 0;
+            foreach (string paragraph in Text.Split('\n')) {
+                Wrap(paragraph.TrimEnd('\r'), start, font, lines);
+                start += paragraph.Length + 1;
+            }
+            float lineHeight = font.GetHeight(Measurer);
+            float width = WrapWidth ?? (Text.Length == 0 ? FontSize * 0.5f : lines.Max(l => MeasureWidth(l.Content, font)));
+            var layout = new Layout(lines.ToArray(), lineHeight, new SizeF(width + HorizontalPadding, lines.Count * lineHeight + Padding * 2));
+            measured = (Text, FontFamily, FontSize, WrapWidth, layout);
+            return layout;
+        }
+
+        /// <summary>
+        /// Reparte un párrafo en líneas que quepan en <see cref="WrapWidth"/>: se parte tras el último espacio
+        /// que cabe y, si una palabra no cabe entera, por letras.
+        /// </summary>
+        private void Wrap(string paragraph, int start, Font font, List<Line> lines) {
+            int pos = 0;
+            while (WrapWidth is float max && MeasureWidth(paragraph.Substring(pos).TrimEnd(), font) > max) {
+                // Cuántas letras caben (búsqueda binaria: el ancho crece con cada letra); al menos una
+                int low = 1, high = paragraph.Length - pos;
+                while (low < high) {
+                    int mid = (low + high + 1) / 2;
+                    if (MeasureWidth(paragraph.Substring(pos, mid).TrimEnd(), font) <= max) low = mid;
+                    else high = mid - 1;
+                }
+                // El espacio se queda al final de la línea: no se ve y el cursor puede ponerse tras él
+                int space = paragraph.LastIndexOf(' ', pos + low - 1, low);
+                int take = space >= pos ? space - pos + 1 : low;
+                lines.Add(new Line(start + pos, paragraph.Substring(pos, take)));
+                pos += take;
+            }
+            lines.Add(new Line(start + pos, paragraph.Substring(pos)));
         }
 
         /// <summary>Línea vertical donde se dibuja el cursor de escritura para la posición indicada.</summary>
         public (PointF top, PointF bottom) Caret(int index) {
+            Layout layout = GetLayout();
+            index = MathUtil.Clamp(index, 0, Text.Length);
+            // La última línea que empieza antes: donde se parte una línea, el cursor va al principio de la siguiente
+            int line = Array.FindLastIndex(layout.Lines, l => l.Start <= index);
+            Line current = layout.Lines[line];
             using var font = CreateFont();
-            string prefix = Text.Substring(0, MathUtil.Clamp(index, 0, Text.Length));
-            int line = prefix.Count(c => c == '\n');
-            string lineText = prefix.Substring(prefix.LastIndexOf('\n') + 1).TrimEnd('\r');
-
-            float x = lineText.Length == 0 ? 0 : Measurer.MeasureString(lineText, font, PointF.Empty, Format).Width;
-            float lineHeight = LineHeight(font);
-            var top = new PointF(Location.X + Padding + x, Location.Y + Padding + line * lineHeight);
-            return (top, new PointF(top.X, top.Y + lineHeight));
+            float x = MeasureWidth(current.Content.Substring(0, Math.Min(index - current.Start, current.Content.Length)), font);
+            var top = new PointF(Location.X + Padding + x, Location.Y + Padding + line * layout.LineHeight);
+            return (top, new PointF(top.X, top.Y + layout.LineHeight));
         }
 
-        public override Rectangle Bounds {
-            get {
-                SizeF s = Measure();
-                return new Rectangle(Location, Size.Ceiling(s));
-            }
-        }
+        public override Rectangle Bounds => new(Location, Size.Ceiling(GetLayout().Size));
 
         public override void Offset(int dx, int dy) => Location = new Point(Location.X + dx, Location.Y + dy);
 
         public override void Draw(Graphics g) {
             if (Text.Length == 0) return;
-            Rectangle r = Bounds;
+            Layout layout = GetLayout();
             if (Fill is Color fill) {
                 using var back = new SolidBrush(fill);
-                g.FillRectangle(back, r);
+                g.FillRectangle(back, Bounds);
             }
             using var font = CreateFont();
             using var brush = new SolidBrush(Stroke);
-            g.DrawString(Text, font, brush, new PointF(Location.X + Padding, Location.Y + Padding), Format);
+            for (int i = 0; i < layout.Lines.Length; i++) {
+                g.DrawString(layout.Lines[i].Content, font, brush, Location.X + Padding, Location.Y + Padding + i * layout.LineHeight, Format);
+            }
         }
 
         public override bool HitTest(Point p) => Bounds.Contains(p);
