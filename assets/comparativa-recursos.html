@@ -1,0 +1,137 @@
+<!DOCTYPE html>
+<!--
+  Fuente de docs/Comparativa-recursos.pdf. Se imprime en A4 con el motor de Edge/WebView2
+  (sin encabezado ni pie del navegador: el pie lo pone @page).
+-->
+<html lang="es">
+<head>
+<meta charset="utf-8">
+<title>Comparativa de consumo de recursos</title>
+<style>
+  @page {
+    size: A4;
+    margin: 18mm 20mm 16mm;
+    @top-left { content: "Comparativa de consumo de recursos"; font: 8.5pt "Segoe UI"; color: #6b7280; }
+    @top-right { content: "Trazo · Lightshot · Recortes de Windows"; font: 8.5pt "Segoe UI"; color: #6b7280; }
+    @bottom-center { content: "Página " counter(page) " de " counter(pages); font: 8.5pt "Segoe UI"; color: #6b7280; }
+  }
+  :root { --trazo: #e5242b; --lightshot: #5b7db1; --recortes: #9097a1; --linea: #e5e7eb; --suave: #6b7280; }
+  body { font: 9.6pt/1.5 "Segoe UI", sans-serif; color: #1f2937; margin: 0; }
+  h1 { font: 600 21pt/1.2 "Segoe UI Semibold", "Segoe UI"; margin: 0 0 6pt; color: #111827; }
+  h2 { font: 600 13.5pt/1.3 "Segoe UI Semibold", "Segoe UI"; margin: 18pt 0 6pt; color: #111827; }
+  p { margin: 0 0 8pt; }
+  strong { font-family: "Segoe UI Semibold", "Segoe UI"; font-weight: 600; }
+  .subtitulo { font-size: 12pt; color: #4b5563; margin-bottom: 8pt; }
+  .meta { font-size: 8.5pt; color: var(--suave); padding-bottom: 14pt; border-bottom: 1px solid #d1d5db; margin-bottom: 12pt; }
+  .conclusion { background: #f3f4f6; padding: 4pt 14pt 6pt; margin-top: 12pt; }
+  .conclusion h2 { margin-top: 10pt; }
+  .nota { font-size: 8.5pt; color: var(--suave); }
+  table.resumen { width: 100%; border-collapse: collapse; margin-top: 4pt; }
+  .resumen th { text-align: left; font-weight: 600; padding: 5pt 5pt; border-bottom: 1.5px solid #111827; }
+  .resumen td { padding: 3.5pt 5pt; border-bottom: 1px solid var(--linea); vertical-align: top; }
+  .resumen td:first-child { color: #374151; width: 34%; }
+  .resumen td:not(:first-child) { width: 22%; }
+  .t { color: var(--trazo); } .l { color: var(--lightshot); } .r { color: var(--recortes); }
+  .salto { break-before: page; }
+  ul { margin: 0 0 8pt; padding-left: 14pt; }
+  li { margin-bottom: 3pt; }
+  .grafico { margin: 8pt 0 10pt; break-inside: avoid; }
+  .grafico .titulo { font-size: 9pt; font-weight: 600; color: var(--suave); margin-bottom: 4pt; }
+  .fila { display: flex; align-items: center; height: 17pt; font-size: 9pt; }
+  .fila .nombre { width: 76pt; color: #374151; }
+  .fila .pista { flex: 1; background: #f3f4f6; height: 12pt; margin-right: 10pt; }
+  .fila .barra { height: 100%; }
+  .fila .valor { width: 60pt; font-weight: 600; }
+  .limitaciones p { color: var(--suave); }
+</style>
+</head>
+<body>
+
+<h1>¿Qué herramienta de capturas gasta menos?</h1>
+<div class="subtitulo">Trazo, Lightshot y Recortes de Windows medidos en el mismo equipo</div>
+<div class="meta">Trazo 1.6.0: 6 de diciembre de 2026 · Lightshot y Recortes: 25 de octubre de 2026 · Intel Core i5-14500 · 32 GB de RAM · Windows 11 Pro (compilación 26300) · dos monitores de 1920×1080</div>
+
+<div class="conclusion">
+  <h2>Conclusión</h2>
+  <p><strong>Trazo es la opción más ligera para el sistema.</strong> En reposo ocupa 1–2 MB de RAM, frente a unos 30 MB de Lightshot; al capturar sube a unos 40 MB, menos que las otras dos, y en cuanto se cierra la captura vuelve a 1–2 MB en menos de un segundo. Ocupa 0,9 MB en disco, no se conecta a internet si no se le pide y no instala tareas programadas.</p>
+  <p><strong>Lightshot es una alternativa razonable:</strong> al capturar gasta 63 MB, pero mantiene unos 30 MB ocupados siempre, tarda medio minuto en liberar lo usado y añade un actualizador que Windows ejecuta cada 4 horas.</p>
+  <p><strong>Recortes de Windows es la más pesada al usarse:</strong> no consume nada hasta que se pide una captura, pero cada captura abre un proceso de 170–250 MB que sigue en memoria después de cerrarla. Solo sale a cuenta si se captura muy de vez en cuando.</p>
+</div>
+
+<h2>Resumen</h2>
+<table class="resumen">
+  <tr><th></th><th class="t">Trazo</th><th class="l">Lightshot</th><th class="r">Recortes</th></tr>
+  <tr><td>RAM en reposo</td><td>1–2 MB</td><td>27–31 MB</td><td><strong>0 MB (sin proceso)</strong></td></tr>
+  <tr><td>Memoria reservada en reposo</td><td>27–31 MB</td><td>22 MB</td><td><strong>0 MB</strong></td></tr>
+  <tr><td>CPU en reposo (60 s)</td><td>0 ms</td><td>0 ms</td><td>—</td></tr>
+  <tr><td>RAM con la captura abierta</td><td><strong>40 MB</strong></td><td>63 MB</td><td>177 MB</td></tr>
+  <tr><td>CPU por captura</td><td><strong>0,2–0,3 s</strong></td><td>1,1 s</td><td>0,9–1,0 s</td></tr>
+  <tr><td>RAM 10 s después de cerrar</td><td><strong>1–2 MB</strong></td><td>47 MB</td><td>168 MB</td></tr>
+  <tr><td>Procesos que deja abiertos</td><td><strong>Ninguno nuevo</strong></td><td>Ninguno nuevo</td><td>Uno por captura</td></tr>
+  <tr><td>Espacio en disco</td><td><strong>0,9 MB</strong></td><td>5,3 MB</td><td>586 MB</td></tr>
+  <tr><td>Tareas en segundo plano</td><td><strong>Ninguna</strong></td><td>Actualizador cada 4 h</td><td>Ninguna propia</td></tr>
+  <tr><td>Conexiones de red en reposo</td><td>0</td><td>0</td><td>—</td></tr>
+</table>
+<p class="nota" style="margin-top:8pt">En negrita, el mejor valor de cada fila cuando hay diferencia clara.</p>
+
+<h2 class="salto">Cómo se ha medido</h2>
+<p>Las tres herramientas se midieron en el mismo equipo con un script de PowerShell que leía cada cuarto de segundo los datos que Windows publica de cada proceso. El script solo observa: no modifica ningún programa.</p>
+<ul>
+  <li><strong>RAM en uso (working set):</strong> memoria física que el proceso ocupa en ese momento. Es lo que más influye en el resto del sistema.</li>
+  <li><strong>Memoria reservada (bytes privados):</strong> memoria que el proceso tiene comprometida, esté en la RAM o en el archivo de paginación.</li>
+  <li><strong>CPU:</strong> tiempo de procesador consumido. En reposo se midió durante 60 segundos.</li>
+  <li><strong>Hilos, handles y objetos gráficos (GDI/USER):</strong> recursos internos de Windows que cada programa mantiene abiertos.</li>
+  <li><strong>Captura:</strong> se abrió la pantalla de captura de cada herramienta con su atajo (Ctrl+Alt+S, Impr Pant y Win+Mayús+S). Lightshot y Recortes se cancelaron con Esc tras unos segundos; en Trazo se eligió una zona, se dibujó una forma y se copió la imagen, cinco veces seguidas.</li>
+</ul>
+<p class="nota">Versiones: Trazo 1.6.0 (.NET Framework 4.8, 64 bits), Lightshot 5.5.0.7 (32 bits) y Recortes 11.2608.41 (aplicación de la Microsoft Store).</p>
+
+<h2>1. En reposo, esperando el atajo</h2>
+<p>Trazo y Lightshot se quedan en la bandeja del sistema para responder al instante al atajo de teclado. Recortes no tiene ningún proceso propio en reposo: el atajo lo atiende Windows, que abre la herramienta solo cuando se pide.</p>
+<div class="grafico">
+  <div class="titulo">RAM en uso en reposo (MB)</div>
+  <div class="fila"><span class="nombre">Trazo</span><span class="pista"><div class="barra" style="width:1%;background:var(--trazo)"></div></span><span class="valor">1–2 MB</span></div>
+  <div class="fila"><span class="nombre">Lightshot</span><span class="pista"><div class="barra" style="width:15.5%;background:var(--lightshot)"></div></span><span class="valor">27–31 MB</span></div>
+  <div class="fila"><span class="nombre">Recortes</span><span class="pista"><div class="barra" style="width:0.4%;background:var(--recortes)"></div></span><span class="valor">0 MB</span></div>
+</div>
+<p>Trazo ocupa tan poca RAM porque, al terminar cada captura, devuelve a Windows la memoria que ya no usa. Su memoria reservada (27–31 MB) es algo mayor que la de Lightshot (22 MB) por el entorno de .NET, pero no ocupa RAM física: está aparcada y Windows puede usar esa RAM para otras cosas. Ninguno de los dos gastó CPU durante el minuto de medición, así que no despiertan el procesador ni afectan a la batería.</p>
+
+<h2>2. Con la pantalla de captura abierta</h2>
+<p>Las tres herramientas copian la imagen de los dos monitores (3840×1080 píxeles) para que se pueda seleccionar una zona. Es el momento de más consumo.</p>
+<div class="grafico">
+  <div class="titulo">RAM en uso durante la captura (MB)</div>
+  <div class="fila"><span class="nombre">Trazo</span><span class="pista"><div class="barra" style="width:20%;background:var(--trazo)"></div></span><span class="valor">40 MB</span></div>
+  <div class="fila"><span class="nombre">Lightshot</span><span class="pista"><div class="barra" style="width:31.5%;background:var(--lightshot)"></div></span><span class="valor">63 MB</span></div>
+  <div class="fila"><span class="nombre">Recortes</span><span class="pista"><div class="barra" style="width:88.5%;background:var(--recortes)"></div></span><span class="valor">177 MB</span></div>
+</div>
+<p>Trazo es el que menos memoria usa al capturar, unos 20 MB menos que Lightshot, aunque además de abrir la captura se dibujó y se copió la imagen. Recortes usa más del doble que los otros dos y abre más de 30 hilos y unos 880 handles, frente a 300–530 handles de los demás. Trazo gasta unas 0,2–0,3 s de CPU por captura; Lightshot y Recortes, alrededor de un segundo.</p>
+
+<h2 class="salto">3. Después de cerrar la captura</h2>
+<p>Aquí está la mayor diferencia: lo que cada herramienta sigue ocupando cuando el usuario ya ha terminado.</p>
+<div class="grafico">
+  <div class="titulo">RAM en uso 10 segundos después de cerrar la captura (MB)</div>
+  <div class="fila"><span class="nombre">Trazo</span><span class="pista"><div class="barra" style="width:1%;background:var(--trazo)"></div></span><span class="valor">1–2 MB</span></div>
+  <div class="fila"><span class="nombre">Lightshot</span><span class="pista"><div class="barra" style="width:23.5%;background:var(--lightshot)"></div></span><span class="valor">47 MB</span></div>
+  <div class="fila"><span class="nombre">Recortes</span><span class="pista"><div class="barra" style="width:84%;background:var(--recortes)"></div></span><span class="valor">168 MB</span></div>
+</div>
+<ul>
+  <li><strong>Trazo:</strong> vuelve a 1–2 MB en menos de un segundo, y lo hace igual tras cada una de las cinco capturas: la memoria no va creciendo.</li>
+  <li><strong>Lightshot:</strong> baja a 47 MB a los 8 segundos y a su nivel de reposo (31 MB) a los 28 segundos.</li>
+  <li><strong>Recortes:</strong> el proceso de la captura sigue abierto con unos 168 MB. En la prueba se capturó dos veces y quedaron dos procesos con unos 370 MB entre los dos, que seguían abiertos 3 minutos después.</li>
+</ul>
+
+<h2>4. Otros factores</h2>
+<ul>
+  <li><strong>Inicio con Windows:</strong> Trazo y Lightshot se abren al iniciar sesión (Trazo tarda 0,15 s en estar listo). Recortes forma parte de Windows y no añade nada al arranque.</li>
+  <li><strong>Actualizaciones:</strong> Lightshot instala una tarea programada que ejecuta su actualizador cada 4 horas. Trazo no tiene ninguna: solo busca versiones nuevas cuando el usuario lo pide o si activa el aviso, que viene desactivado. Recortes se actualiza con la Microsoft Store.</li>
+  <li><strong>Disco:</strong> Trazo ocupa 0,9 MB porque usa .NET Framework 4.8, que ya viene con Windows; la mayor parte es su propia tipografía. Lightshot ocupa 5,3 MB, la mitad en el desinstalador y el actualizador. Recortes ocupa 586 MB porque incluye grabación de vídeo, reconocimiento de texto y otras funciones.</li>
+  <li><strong>Red:</strong> ni Trazo ni Lightshot tenían conexiones abiertas en reposo. Lightshot se conecta a internet cuando el usuario sube una captura a su web.</li>
+  <li><strong>Arquitectura:</strong> Lightshot es una aplicación de 32 bits; Trazo y Recortes son de 64 bits.</li>
+</ul>
+
+<div class="limitaciones">
+  <h2>Limitaciones</h2>
+  <p>Es una medición en un solo equipo, así que las cifras son orientativas: la memoria de la captura crece con la resolución y el número de monitores, y Windows puede acabar cerrando los procesos de Recortes. Trazo 1.6.0 se midió en otra fecha que Lightshot y Recortes, en el mismo equipo y con la misma configuración de pantallas; su prueba de captura fue más exigente (con dibujo y copia), así que la comparación no le favorece.</p>
+</div>
+
+</body>
+</html>

@@ -29,9 +29,11 @@ Pulsa <kbd>Ctrl</kbd>+<kbd>Alt</kbd>+<kbd>S</kbd>, elige una zona de la pantalla
 
 Además, la zona se puede mover y redimensionar, hay guías para alinear (el botón del imán, junto a la barra, o <kbd>Ctrl</kbd>+<kbd>R</kbd>), la barra de herramientas se puede ordenar a tu gusto y Trazo recuerda la última herramienta y estilo que usaste.
 
-| Cuentagotas | Lectura de texto |
+| Pintar flecha | Lectura de texto |
 |---|---|
-| <img src="docs/capturas/cuentagotas.png" alt="Lupa del cuentagotas sobre una barra naranja, con su color #F97316"> | <img src="docs/capturas/ocr.png" alt="Texto de la zona elegida leído con OCR, listo para copiar"> |
+| <img src="docs/capturas/flecha-pintada.png" alt="Flecha pintada a mano que Trazo ha enderezado en tramos rectos, del indicador de ingresos a la mejor semana del gráfico"> | <img src="docs/capturas/ocr.png" alt="Texto de la zona elegida leído con OCR y copiado al portapapeles"> |
+| **Cuentagotas** | **Subrayador** |
+| <img src="docs/capturas/cuentagotas.png" alt="Lupa del cuentagotas sobre una barra naranja, con su color #F97316"> | <img src="docs/capturas/subrayador.png" alt="Dos frases de una nota resaltadas con el subrayador en amarillo y verde"> |
 
 ## Atajos principales
 
@@ -60,15 +62,25 @@ Descarga `Trazo-<versión>.msi` desde **Releases** y ábrelo. Puedes instalarlo 
 
 ## Consumo de recursos
 
-Medido en el mismo equipo que Lightshot y Recortes de Windows:
+Trazo pasa casi todo el tiempo esperando el atajo, así que en reposo no gasta procesador y apenas ocupa memoria. Al terminar una captura libera lo que ha usado:
+
+| Trazo 1.6.0 | Procesador | Memoria (RAM) |
+|---|---|---|
+| En reposo | **0 %** | **~1 MB** |
+| Haciendo una captura | 0,3 % de media | ~40 MB |
+| Después de capturar | **0 %** | **1–2 MB** |
+
+Se abre en **0,15 s** y ocupa **0,9 MB** en disco. Tras cinco capturas seguidas la memoria vuelve siempre al mismo punto, sin crecer.
+
+Comparado en el mismo equipo con Lightshot y Recortes de Windows:
 
 | | Trazo | Lightshot | Recortes |
 |---|---|---|---|
-| RAM en reposo | **1–8 MB** | 27–31 MB | 0 MB |
-| RAM 10 s después de capturar | **4 MB** | 47 MB | 184 MB |
-| Espacio en disco | **0,2 MB** | 5,3 MB | 586 MB |
+| RAM en reposo | **~1 MB** | 27–31 MB | 0 MB |
+| RAM después de capturar | **1–2 MB** | 47 MB | 184 MB |
+| Espacio en disco | **0,9 MB** | 5,3 MB | 586 MB |
 
-El informe completo está en [docs/Comparativa-recursos.pdf](docs/Comparativa-recursos.pdf).
+El informe completo de la comparativa está en [docs/Comparativa-recursos.pdf](docs/Comparativa-recursos.pdf).
 
 ## Para desarrolladores
 
