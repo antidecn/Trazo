@@ -1,3 +1,5 @@
+using System.Drawing.Drawing2D;
+
 namespace Trazo {
 
     /// <summary>
@@ -69,7 +71,7 @@ namespace Trazo {
                 Margin = Padding.Empty,
             };
             texts.Controls.Add(titleLabel);
-            texts.Controls.Add(messageLabel);
+            texts.Controls.Add(ScrollIfTall(messageLabel, textWidth));
 
             // Enlace (por ejemplo, a la página de la versión en GitHub): solo la parte indicada es clicable
             if (link is { } l) {
@@ -134,6 +136,112 @@ namespace Trazo {
             layout.Controls.Add(texts, 0, 1);
             layout.Controls.Add(buttons, 0, 2);
             Controls.Add(layout);
+        }
+
+        /// <summary>
+        /// Un texto largo (por ejemplo, las novedades de una versión) va en una zona con barra de desplazamiento,
+        /// para que la ventana quepa en la pantalla y los botones se vean siempre.
+        /// </summary>
+        private Control ScrollIfTall(Label label, int width) {
+            int maxHeight = Screen.FromPoint(Cursor.Position).WorkingArea.Height * 2 / 5;
+            // Con la fuente del mensaje: la etiqueta aún no la ha heredado y mediría con la de Windows, más estrecha
+            label.Font = Font;
+            Size text = label.GetPreferredSize(new Size(width, 0));
+            if (text.Height <= maxHeight) return label;
+
+            label.AutoSize = false;
+            label.Size = new Size(width, text.Height);
+            return new ScrollView(label, maxHeight, LogicalToDeviceUnits(4), LogicalToDeviceUnits(12));
+        }
+
+        /// <summary>
+        /// Zona con desplazamiento vertical y una barra fina dibujada a mano: solo el tirador, sin carril.
+        /// Se mueve con la rueda, arrastrando el tirador o pulsando en su franja.
+        /// </summary>
+        private sealed class ScrollView : Control {
+
+            private readonly Control content;
+            private readonly int barWidth, barLeft;
+            private int offset, dragY = -1, dragOffset;
+            private bool hot;
+
+            public ScrollView(Control content, int height, int barWidth, int gap) {
+                SetStyle(ControlStyles.UserPaint | ControlStyles.AllPaintingInWmPaint | ControlStyles.OptimizedDoubleBuffer, true);
+                this.content = content;
+                this.barWidth = barWidth;
+                barLeft = content.Width + gap;
+                Size = new Size(barLeft + barWidth, height);
+                Margin = Padding.Empty;
+                content.Location = Point.Empty;
+                Controls.Add(content);
+            }
+
+            private int MaxOffset => content.Height - Height;
+
+            private Rectangle Thumb {
+                get {
+                    int h = Math.Max(barWidth * 6, Height * Height / content.Height);
+                    return new Rectangle(barLeft, (Height - h) * offset / MaxOffset, barWidth, h);
+                }
+            }
+
+            private void ScrollTo(int value) {
+                value = Math.Max(0, Math.Min(MaxOffset, value));
+                if (value == offset) return;
+                offset = value;
+                content.Top = -offset;
+                Invalidate();
+            }
+
+            // La rueda sobre el texto también llega aquí: la etiqueta no la usa y la pasa a su contenedor
+            protected override void OnMouseWheel(MouseEventArgs e) =>
+                ScrollTo(offset - e.Delta * SystemInformation.MouseWheelScrollLines * content.Font.Height / 120);
+
+            protected override void OnMouseDown(MouseEventArgs e) {
+                base.OnMouseDown(e);
+                if (e.Button != MouseButtons.Left || e.X < barLeft) return;
+                Rectangle thumb = Thumb;
+                if (thumb.Contains(e.Location)) {
+                    dragY = e.Y;
+                    dragOffset = offset;
+                } else {
+                    ScrollTo(offset + (e.Y < thumb.Top ? -Height : Height));
+                }
+            }
+
+            protected override void OnMouseMove(MouseEventArgs e) {
+                base.OnMouseMove(e);
+                if (dragY >= 0) {
+                    Rectangle thumb = Thumb;
+                    ScrollTo(dragOffset + (e.Y - dragY) * MaxOffset / Math.Max(1, Height - thumb.Height));
+                }
+                SetHot(dragY >= 0 || e.X >= barLeft);
+            }
+
+            protected override void OnMouseUp(MouseEventArgs e) {
+                base.OnMouseUp(e);
+                dragY = -1;
+                SetHot(e.X >= barLeft && ClientRectangle.Contains(e.Location));
+            }
+
+            protected override void OnMouseLeave(EventArgs e) {
+                base.OnMouseLeave(e);
+                if (dragY < 0) SetHot(false);
+            }
+
+            private void SetHot(bool value) {
+                if (value == hot) return;
+                hot = value;
+                Invalidate();
+            }
+
+            protected override void OnPaint(PaintEventArgs e) {
+                e.Graphics.Clear(BackColor);
+                e.Graphics.SmoothingMode = SmoothingMode.AntiAlias;
+                using var brush = new SolidBrush(hot ? SettingsForm.SubText : SettingsForm.Edge);
+                using GraphicsPath path = Ui.RoundedRect(Thumb, barWidth / 2f);
+                e.Graphics.FillPath(brush, path);
+            }
         }
 
         protected override void OnShown(EventArgs e) {

@@ -1,0 +1,127 @@
+<!DOCTYPE html>
+<!--
+  Capturas del README (docs/capturas/*.png), compuestas por código sin usar la pantalla: cada una monta una de las
+  escenas de escenas.js y dibuja encima la interfaz de Trazo con trazo-ui.js. Las guarda capturas-readme.ps1 con el
+  renderizador (render imagenes), que llama a mostrar(nombre) para cada una y recorta lo que deja en window.recorte.
+-->
+<html lang="es">
+<head>
+<meta charset="utf-8">
+<style>
+  @font-face { font-family: "JetBrains Mono"; src: url("JetBrainsMono-Regular.ttf"); font-weight: 400; }
+  @font-face { font-family: "JetBrains Mono"; src: url("JetBrainsMono-SemiBold.ttf"); font-weight: 600; }
+  html, body { margin: 0; width: 1920px; height: 1080px; overflow: hidden; background: #000; }
+  #pantalla { position: absolute; left: 0; top: 0; width: 1920px; height: 1080px; overflow: hidden; }
+  #pantalla > svg { position: absolute; left: 0; top: 0; }
+</style>
+<script src="escenas.js"></script>
+<script src="trazo-ui.js"></script>
+</head>
+<body>
+<div id="pantalla"></div>
+<script>
+const UI = TrazoUI, E = TrazoEscenas;
+UI.iconos = '../video/trabajo/iconos/';
+document.head.insertAdjacentHTML('beforeend', `<style>${UI.CSS}</style>`);
+const pantalla = document.getElementById('pantalla');
+// Lo que se guarda: la zona con margen, y debajo sitio para la barra de herramientas
+const recorte = (c, izq = 16, arr = 16, der = 16, aba = 70) => [c.x1 - izq, c.y1 - arr, c.x2 - c.x1 + izq + der, c.y2 - c.y1 + arr + aba];
+
+// La barra de herramientas bajo la zona (o encima si no cabe), con la herramienta activa. Devuelve su rectángulo
+function barra(zona, activa) {
+  const b = document.createElement('div');
+  b.className = 'barra-trazo';
+  b.innerHTML = UI.barraHtml();
+  pantalla.appendChild(b);
+  UI.activar(b, activa);
+  const { x, y } = UI.sitioBarra(zona, b.offsetWidth);
+  Object.assign(b.style, { left: `${x}px`, top: `${y}px` });
+  return { x1: x, y1: y, x2: x + b.offsetWidth, y2: y + b.offsetHeight };
+}
+// La barra del elemento seleccionado, encima de su marco
+function barraObjeto(marco, tipo) {
+  const b = document.createElement('div');
+  b.className = 'barra-trazo barra-objeto';
+  b.innerHTML = UI.objetoHtml(tipo);
+  pantalla.appendChild(b);
+  const { x, y } = UI.sitioObjeto(marco, tipo);
+  Object.assign(b.style, { left: `${x}px`, top: `${y}px` });
+}
+function capa(svg) {
+  pantalla.insertAdjacentHTML('beforeend', `<svg viewBox="0 0 1920 1080" width="1920" height="1080">${svg}</svg>`);
+}
+const CAPTURAS = {
+  // Panel de analítica: rectángulo en Conversión (seleccionado, con su barra), flecha, texto y los clientes pixelados
+  anotaciones(e) {
+    const zona = UI.inflar(E.caja(e, 'panel'), 14);
+    const conversion = UI.inflar(E.caja(e, 'kpi-conversion'), 6);
+    const fin = [conversion.x1 + 50, conversion.y2 + 16], ini = [fin[0] - 250, fin[1] + 170];
+    const clientes = [2, 3, 4, 5, 6].map(i => E.caja(e, `cliente${i}`));
+    const tapado = UI.inflar(UI.union(...clientes), 8);
+    capa(UI.svg.oscurecer(zona) + UI.svg.zona(zona)
+      + UI.svg.pixelado(tapado, clientes, '#16161f', '#e9e9f2')
+      + UI.svg.flecha([ini, fin]) + UI.svg.texto(ini[0] - 120, ini[1] + 46, '¡Récord!')
+      + UI.svg.rect(conversion) + UI.svg.cajaSeleccionada(conversion));
+    barraObjeto(UI.marcoDe(conversion, 4), 'caja');
+    barra(zona, 'rect');
+    return recorte(zona, 16, 110, 16, 70);
+  },
+  // Flecha pintada a mano desde Ingresos hasta el mejor punto del gráfico, enderezada y seleccionada
+  'flecha-pintada'(e) {
+    const ingresos = E.caja(e, 'kpi-ingresos'), grafico = E.caja(e, 'grafico');
+    const zona = UI.inflar(UI.union(ingresos, grafico), 14);
+    const pico = E.puntoCurva(e, .72);
+    const vertices = [[ingresos.x1 + 170, ingresos.y2 + 12], [ingresos.x1 + 170, pico[1]], [pico[0] - 16, pico[1]]];
+    capa(UI.svg.oscurecer(zona) + UI.svg.zona(zona) + UI.svg.flecha(UI.recorrido(vertices), 5) + UI.svg.tiradores(vertices));
+    barraObjeto(UI.cajaDe(vertices[0], vertices[2], 12), 'pintada');
+    barra(zona, 'pintarflecha');
+    return recorte(zona);
+  },
+  // Lupa del cuentagotas sobre la muestra violeta de la leyenda
+  cuentagotas(e) {
+    const m = E.caja(e, 'muestra'), punto = [(m.x1 + m.x2) / 2, (m.y1 + m.y2) / 2];
+    pantalla.appendChild(UI.lupa(e, punto, '#8b5cf6'));
+    return [punto[0] - 330, punto[1] - 170, 600, 400];
+  },
+  // Texto leído de unas líneas de código; la tarjeta sale arriba, centrada en la pantalla
+  ocr(e) {
+    const lineas = [6, 7, 8].map(i => `codigo${i}`);
+    const zona = UI.inflar(UI.union(...lineas.map(z => E.caja(e, z))), 12);
+    capa(UI.svg.oscurecer(zona) + UI.svg.zona(zona));
+    const herramientas = barra(zona, 'ocr');
+    const t = document.createElement('div');
+    t.className = 'tarjeta-trazo';
+    t.innerHTML = UI.tarjetaOcr(lineas.map(z => e.querySelector(`[data-z="${z}"]`).textContent));
+    pantalla.appendChild(t);
+    const x = 960 - t.offsetWidth / 2;
+    Object.assign(t.style, { left: `${x}px`, top: '24px' });
+    const todo = UI.union(zona, herramientas, { x1: x, y1: 24, x2: x + t.offsetWidth, y2: 24 + t.offsetHeight });
+    return recorte(todo, 16, 16, 16, 16);
+  },
+  // Dos frases del correo resaltadas con el subrayador, en amarillo y en verde
+  subrayador(e) {
+    const lectura = E.caja(e, 'lectura'), adjuntos = E.caja(e, 'adjuntos');
+    const zona = { x1: lectura.x1 + 24, y1: lectura.y1 + 24, x2: lectura.x2 - 24, y2: adjuntos.y2 + 24 };
+    const f1 = E.caja(e, 'frase1'), f2 = E.caja(e, 'frase2');
+    const linea = (f, color) => UI.svg.subrayado(f.x1, f.x2, (f.y1 + f.y2) / 2 + 1, 30, color);
+    // El subrayado se multiplica con lo que hay debajo, como en Trazo: el texto sigue leyéndose
+    capa(UI.svg.oscurecer(zona) + UI.svg.zona(zona) + linea(f1, '#ffec82') + linea(f2, '#b4eca0'));
+    barra(zona, 'subrayador');
+    return recorte(zona);
+  },
+};
+const ESCENA = { anotaciones: 'analitica', 'flecha-pintada': 'analitica', cuentagotas: 'analitica', ocr: 'editor', subrayador: 'correo' };
+
+function capturas() { return Object.keys(CAPTURAS); }
+async function mostrar(nombre) {
+  pantalla.innerHTML = '';
+  const escena = E.montar(pantalla, ESCENA[nombre]);
+  await document.fonts.ready;
+  window.recorte = CAPTURAS[nombre](escena).map(Math.round);
+  await Promise.all([...pantalla.querySelectorAll('img')].map(i => i.decode().catch(() => {})));
+  await new Promise(r => requestAnimationFrame(() => requestAnimationFrame(r)));
+  window.chrome?.webview?.postMessage('listo');
+}
+</script>
+</body>
+</html>
