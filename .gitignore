@@ -19,3 +19,7 @@ CLAUDE.md
 
 # Scripts locales (iconos, capturas del README); el logo fuente sí se sube
 assets/*.ps1
+
+# Material interno en preparación
+/video/
+assets/video/

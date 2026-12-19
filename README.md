@@ -11,7 +11,7 @@
 </p>
 
 <p align="center">
-  <img src="docs/capturas/anotaciones.png" alt="Zona capturada con un rectángulo, una flecha, un texto y los correos pixelados, y la barra de herramientas de Trazo">
+  <img src="docs/capturas/anotaciones.png" alt="Zona capturada con un rectángulo, una flecha, un texto y los contactos pixelados, y la barra de herramientas de Trazo">
 </p>
 
 ---
@@ -33,7 +33,7 @@ Además, la zona se puede mover y redimensionar, hay guías para alinear (el bot
 |---|---|
 | <img src="docs/capturas/flecha-pintada.png" alt="Flecha pintada a mano que Trazo ha enderezado en tramos rectos, del indicador de ingresos a la mejor semana del gráfico"> | <img src="docs/capturas/ocr.png" alt="Texto de la zona elegida leído con OCR y copiado al portapapeles"> |
 | **Cuentagotas** | **Subrayador** |
-| <img src="docs/capturas/cuentagotas.png" alt="Lupa del cuentagotas sobre una barra naranja, con su color #F97316"> | <img src="docs/capturas/subrayador.png" alt="Dos frases de una nota resaltadas con el subrayador en amarillo y verde"> |
+| <img src="docs/capturas/cuentagotas.png" alt="Lupa del cuentagotas sobre una barra naranja, con su color #FD903F"> | <img src="docs/capturas/subrayador.png" alt="Dos frases de una nota resaltadas con el subrayador en amarillo y verde"> |
 
 ## Atajos principales
 
@@ -72,13 +72,13 @@ Trazo pasa casi todo el tiempo esperando el atajo, así que en reposo no gasta p
 
 Se abre en **0,15 s** y ocupa **0,9 MB** en disco. Tras cinco capturas seguidas la memoria vuelve siempre al mismo punto, sin crecer.
 
-Comparado en el mismo equipo con Lightshot y Recortes de Windows:
+Comparado en el mismo equipo con otra herramienta de capturas:
 
-| | Trazo | Lightshot | Recortes |
-|---|---|---|---|
-| RAM en reposo | **~1 MB** | 27–31 MB | 0 MB |
-| RAM después de capturar | **1–2 MB** | 47 MB | 184 MB |
-| Espacio en disco | **0,9 MB** | 5,3 MB | 586 MB |
+| | Trazo | Otros |
+|---|---|---|
+| RAM en reposo | ~1 MB | 0 MB (no se queda abierta) |
+| RAM después de capturar | **1–2 MB** | 168 MB |
+| Espacio en disco | **0,9 MB** | 586 MB |
 
 El informe completo de la comparativa está en [docs/Comparativa-recursos.pdf](docs/Comparativa-recursos.pdf).
 

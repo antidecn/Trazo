@@ -1,0 +1,247 @@
+<!DOCTYPE html>
+<!--
+  Variantes del marco actual del elemento seleccionado (línea discontinua blanca y cuadraditos en las esquinas),
+  sin las escuadras de la zona de captura. Cada tarjeta es interactiva: arrastra las esquinas para redimensionar
+  y el interior para mover.
+-->
+<html lang="es">
+<head>
+<meta charset="utf-8">
+<title>Trazo · Variantes del marco de selección</title>
+<style>
+  @font-face { font-family: "JetBrains Mono"; src: url("JetBrainsMono-Regular.ttf"); }
+  * { box-sizing: border-box; }
+  body { margin: 0; padding: 32px 40px 48px; background: #0b0b0c; color: #e8e8ea;
+         font-family: "Segoe UI Variable Text", "Segoe UI", sans-serif; }
+  header { display: flex; align-items: center; gap: 18px; margin-bottom: 26px; flex-wrap: wrap; }
+  h1 { margin: 0; font: 600 22px "Segoe UI Variable Display", "Segoe UI"; }
+  header p { margin: 4px 0 0; color: #8d8d93; font-size: 14px; }
+  .controles { margin-left: auto; display: flex; gap: 14px; }
+  .grupo { display: flex; gap: 6px; }
+  .grupo button { font: inherit; font-size: 13px; color: #c9c9ce; background: #1c1c1e; border: 1px solid #333;
+                  border-radius: 8px; padding: 6px 12px; cursor: pointer; }
+  .grupo button.activo { background: #fff; color: #111; border-color: #fff; }
+
+  .rejilla { display: grid; grid-template-columns: repeat(auto-fill, 480px); gap: 22px; }
+  .tarjeta { background: #1c1c1e; border: 1px solid #2c2c30; border-radius: 14px; overflow: hidden; }
+  .tarjeta h2 { margin: 0; font-size: 15px; font-weight: 600; display: flex; align-items: center; gap: 10px; }
+  .tarjeta h2 span { font: 12px "JetBrains Mono", monospace; color: #8d8d93; border: 1px solid #3a3a3e;
+                     border-radius: 6px; padding: 1px 7px; }
+  .texto { padding: 14px 18px 16px; }
+  .texto p { margin: 6px 0 0; color: #9d9da3; font-size: 13.5px; line-height: 1.45; }
+  .escenario { position: relative; width: 480px; height: 300px; overflow: hidden; }
+  /* La línea avanza un periodo de su patrón por vuelta (--p lo pone cada propuesta) */
+  .hormigas { animation: avanza .9s linear infinite; }
+  @keyframes avanza { to { stroke-dashoffset: var(--p); } }
+  .escenario > svg { display: block; width: 480px; height: 300px; touch-action: none; user-select: none; }
+
+  /* Barra contextual (solo de muestra, para ver el conjunto) */
+  .barra { position: absolute; display: flex; align-items: center; gap: 2px; height: 30px; padding: 0 4px;
+           background: #1c1c1eee; border: 1px solid #ffffff26; border-radius: 9px; box-shadow: 0 4px 14px #0007;
+           pointer-events: none; }
+  .barra i { width: 26px; height: 24px; display: grid; place-items: center; }
+  .barra .sep { width: 1px; height: 16px; background: #ffffff22; margin: 0 3px; }
+  .muestra { width: 14px; height: 14px; border-radius: 50%; border: 1.5px solid #fff; background: #e61e1e; }
+  .relleno { width: 14px; height: 14px; border-radius: 3px; border: 1.5px solid #fff;
+             background: repeating-linear-gradient(45deg, transparent 0 3px, #ffffff55 3px 4px); }
+</style>
+</head>
+<body>
+<header>
+  <div>
+    <h1>Marco del elemento seleccionado · variantes de la H (en movimiento)</h1>
+    <p>Arrastra las esquinas o el interior. Cambia el fondo y la figura para ver cómo se lee.</p>
+  </div>
+  <div class="controles">
+    <div class="grupo" id="figuras">
+      <button data-figura="rect" class="activo">Rectángulo</button>
+      <button data-figura="elipse">Elipse</button>
+      <button data-figura="texto">Texto</button>
+    </div>
+    <div class="grupo" id="fondos">
+      <button data-fondo="oscuro" class="activo">Oscuro</button>
+      <button data-fondo="claro">Claro</button>
+      <button data-fondo="color">Color</button>
+    </div>
+  </div>
+</header>
+<div class="rejilla" id="rejilla"></div>
+
+<script>
+const ROJO = "#e61e1e", GROSOR = 3, ALTO_BARRA = 30;
+
+const FONDOS = {
+  oscuro: `<rect width="100%" height="100%" fill="#202124"/>
+           <rect x="24" y="22" width="140" height="10" rx="5" fill="#3c4043"/>
+           <rect x="24" y="44" width="260" height="8" rx="4" fill="#2f3134"/>
+           <rect x="24" y="60" width="220" height="8" rx="4" fill="#2f3134"/>
+           <rect x="300" y="190" width="150" height="80" rx="10" fill="#2b2d30"/>`,
+  claro:  `<rect width="100%" height="100%" fill="#f6f7fb"/>
+           <rect x="24" y="22" width="140" height="10" rx="5" fill="#d9dbe6"/>
+           <rect x="24" y="44" width="260" height="8" rx="4" fill="#e9eaf2"/>
+           <rect x="24" y="60" width="220" height="8" rx="4" fill="#e9eaf2"/>
+           <rect x="300" y="190" width="150" height="80" rx="10" fill="#fff" stroke="#e9eaf2"/>`,
+  color:  `<defs><linearGradient id="g" x1="0" y1="0" x2="1" y2="1">
+             <stop offset="0" stop-color="#5b5bf0"/><stop offset=".6" stop-color="#b05cff"/><stop offset="1" stop-color="#ff8a4c"/>
+           </linearGradient></defs>
+           <rect width="100%" height="100%" fill="url(#g)"/>
+           <rect x="24" y="22" width="140" height="10" rx="5" fill="#ffffff55"/>
+           <rect x="24" y="44" width="260" height="8" rx="4" fill="#ffffff33"/>`,
+};
+
+/** Rectángulo de esquinas redondeadas como recorrido (r = 0: esquinas en ángulo recto, como ahora). */
+function contorno(f, r) {
+  if (r === 0) return `M${f.x} ${f.y} H${f.x + f.w} V${f.y + f.h} H${f.x} Z`;
+  return `M${f.x + r} ${f.y} H${f.x + f.w - r} A${r} ${r} 0 0 1 ${f.x + f.w} ${f.y + r} V${f.y + f.h - r}
+          A${r} ${r} 0 0 1 ${f.x + f.w - r} ${f.y + f.h} H${f.x + r} A${r} ${r} 0 0 1 ${f.x} ${f.y + f.h - r}
+          V${f.y + r} A${r} ${r} 0 0 1 ${f.x + r} ${f.y} Z`;
+}
+const linea = (d, trazo, ancho, extra = "") =>
+  `<path d="${d}" fill="none" stroke="${trazo}" stroke-width="${ancho}" ${extra}/>`;
+
+/**
+ * Línea discontinua que avanza: el patrón se desplaza un periodo entero por vuelta de la animación, así el bucle
+ * no da saltos. Todas van a la misma velocidad (VELOCIDAD px/s). "guiones" es el dasharray ("4 3": guion de 4, hueco de 3).
+ */
+const VELOCIDAD = 8;
+function animada(d, trazo, ancho, guiones, extra = "") {
+  const periodo = guiones.split(" ").reduce((a, b) => a + +b, 0);
+  return linea(d, trazo, ancho, `class="hormigas" style="--p:-${periodo}px; animation-duration:${periodo / VELOCIDAD}s"
+               stroke-dasharray="${guiones}" ${extra}`);
+}
+
+/** Tiradores: cuadraditos blancos de 7 px con borde gris oscuro, o sin borde y con sombra suave. */
+const cuadrados = (f, { lado = 7, radio = 0, suaves = false } = {}) => esquinas(f).map(([x, y]) =>
+  `<rect x="${x - lado / 2}" y="${y - lado / 2}" width="${lado}" height="${lado}" rx="${radio}" fill="#fff"
+         ${suaves ? `filter="url(#suave)"` : `stroke="#46464c"`}/>`).join("");
+const circulos = f => esquinas(f).map(([x, y]) => `<circle cx="${x}" cy="${y}" r="4" fill="#fff" filter="url(#suave)"/>`).join("");
+
+const PROPUESTAS = [
+  { clave: "H", nombre: "En movimiento (la de antes)",
+    texto: "Blanca discontinua sobre un halo oscuro también discontinuo: ese halo es el que se nota como un segundo borde.",
+    dibujar: f => animada(contorno(f, 0), "#000000", 3, "1.33 1", `stroke-opacity=".43"`) +
+                  animada(contorno(f, 0), "#ffffff", 1, "4 3") + cuadrados(f) },
+  { clave: "H1", nombre: "Sin halo, sombra difuminada",
+    texto: "Solo la línea blanca, con una sombra difusa que la separa del fondo sin dibujar otro contorno.",
+    dibujar: f => `<g filter="url(#suave)">${animada(contorno(f, 0), "#ffffff", 1, "4 3")}</g>` + cuadrados(f, { suaves: true }) },
+  { clave: "H2", nombre: "Blanco y negro",
+    texto: "Guiones que alternan blanco y negro sobre la misma línea de 1 px: un solo trazo, legible sobre cualquier fondo.",
+    dibujar: f => linea(contorno(f, 0), "#111111", 1) + animada(contorno(f, 0), "#ffffff", 1, "4 4") + cuadrados(f) },
+  { clave: "H3", nombre: "Halo continuo muy suave",
+    texto: "El halo deja de ser discontinuo y casi no se ve: solo oscurece un poco debajo de la línea para que destaque.",
+    dibujar: f => linea(contorno(f, 0), "#000000", 3, `stroke-opacity=".18"`) + animada(contorno(f, 0), "#ffffff", 1, "4 3") +
+                  cuadrados(f, { suaves: true }) },
+  { clave: "H4", nombre: "Redondeada y suave",
+    texto: "Como la H1, con las esquinas curvas de la zona de captura y los tiradores con el canto suavizado.",
+    dibujar: f => `<g filter="url(#suave)">${animada(contorno(f, 4), "#ffffff", 1, "4 3")}</g>` +
+                  cuadrados(f, { radio: 1.5, suaves: true }) },
+  { clave: "H5", nombre: "Guiones largos",
+    texto: "Guiones más largos y espaciados con los extremos redondos y sombra difuminada: más tranquilo al moverse.",
+    dibujar: f => `<g filter="url(#suave)">${animada(contorno(f, 0), "#ffffff", 1.2, "7 5", `stroke-linecap="round"`)}</g>` +
+                  cuadrados(f, { suaves: true }) },
+  { clave: "H6", nombre: "Puntos que avanzan",
+    texto: "Puntos redondos en movimiento con sombra difuminada: lo más ligero, sin ninguna línea continua.",
+    dibujar: f => `<g filter="url(#suave)">${animada(contorno(f, 0), "#ffffff", 1.6, "0 4", `stroke-linecap="round"`)}</g>` +
+                  cuadrados(f, { suaves: true }) },
+  { clave: "H7", nombre: "Sin halo, tiradores redondos",
+    texto: "La H1 con tiradores circulares: con la línea tan fina, los círculos se separan mejor de las esquinas del rectángulo.",
+    dibujar: f => `<g filter="url(#suave)">${animada(contorno(f, 0), "#ffffff", 1, "4 3")}</g>` + circulos(f) },
+];
+
+let fondo = "oscuro", figura = "rect";
+// Sombra difuminada: separa lo blanco del fondo sin dibujar un segundo contorno
+const DEFS = `<defs><filter id="suave" x="-20%" y="-20%" width="140%" height="140%"><feDropShadow dx="0" dy="0" stdDeviation="1" flood-color="#000" flood-opacity=".7"/></filter></defs>`;
+
+function marcoDe(r) {
+  // Como ahora: figuras, medio trazo + 2 px; texto, 2 px alrededor de su caja
+  const g = figura === "texto" ? 2 : GROSOR / 2 + 2;
+  return { x: r.x - g, y: r.y - g, w: r.w + 2 * g, h: r.h + 2 * g };
+}
+const esquinas = f => [[f.x, f.y], [f.x + f.w, f.y], [f.x + f.w, f.y + f.h], [f.x, f.y + f.h]];
+
+function figuraSvg(r) {
+  if (figura === "elipse")
+    return `<ellipse cx="${r.x + r.w / 2}" cy="${r.y + r.h / 2}" rx="${r.w / 2}" ry="${r.h / 2}" fill="none" stroke="${ROJO}" stroke-width="${GROSOR}"/>`;
+  if (figura === "texto") {
+    const tinta = fondo === "claro" ? "#111" : "#fff";
+    return `<text x="${r.x + 6}" y="${r.y + r.h / 2 + 9}" font-family="Segoe UI" font-size="26" font-weight="600" fill="${tinta}">Revisar este dato</text>`;
+  }
+  return `<rect x="${r.x}" y="${r.y}" width="${r.w}" height="${r.h}" fill="none" stroke="${ROJO}" stroke-width="${GROSOR}"/>`;
+}
+
+const tarjetas = PROPUESTAS.map(p => {
+  const el = document.createElement("div");
+  el.className = "tarjeta";
+  el.innerHTML = `<div class="escenario"><svg viewBox="0 0 480 300"></svg>
+      <div class="barra"><i><span class="muestra"></span></i><i><span class="relleno"></span></i>
+        <i><svg width="16" height="16"><line x1="2" y1="4" x2="14" y2="4" stroke="#ddd"/><line x1="2" y1="8" x2="14" y2="8" stroke="#ddd" stroke-width="2"/><line x1="2" y1="12.5" x2="14" y2="12.5" stroke="#ddd" stroke-width="3"/></svg></i>
+        <span class="sep"></span>
+        <i><svg width="16" height="16" fill="none" stroke="#ddd" stroke-width="1.4"><path d="M10 3H3v7"/><rect x="6" y="6" width="8" height="8"/></svg></i>
+        <i><svg width="16" height="16" fill="none" stroke="#ff6b63" stroke-width="1.4" stroke-linecap="round" stroke-linejoin="round"><path d="M2.5 4.5h11M6 4.5V3h4v1.5M4.5 4.5l.7 9h5.6l.7-9"/></svg></i>
+      </div></div>
+    <div class="texto"><h2><span>${p.clave}</span>${p.nombre}</h2><p>${p.texto}</p></div>`;
+  document.getElementById("rejilla").append(el);
+  const t = { p, svg: el.querySelector("svg"), barra: el.querySelector(".barra"), r: { x: 140, y: 120, w: 200, h: 100 } };
+  arrastrable(t);
+  return t;
+});
+
+function pintar(t) {
+  const f = marcoDe(t.r);
+  t.svg.innerHTML = DEFS + FONDOS[fondo] + figuraSvg(t.r) + t.p.dibujar(f);
+  // La barra contextual encima, centrada, a 6 px (debajo si no cabe)
+  const ancho = t.barra.offsetWidth;
+  let y = f.y - 6 - ALTO_BARRA;
+  if (y < 4) y = f.y + f.h + 6;
+  t.barra.style.left = `${Math.max(4, Math.min(480 - ancho - 4, f.x + f.w / 2 - ancho / 2))}px`;
+  t.barra.style.top = `${y}px`;
+}
+
+function arrastrable(t) {
+  const punto = e => { const q = new DOMPoint(e.clientX, e.clientY).matrixTransform(t.svg.getScreenCTM().inverse()); return { x: q.x, y: q.y }; };
+  const esquinaEn = q => esquinas(marcoDe(t.r)).findIndex(([x, y]) => Math.hypot(q.x - x, q.y - y) < 10);
+  const dentro = q => q.x > t.r.x - 4 && q.x < t.r.x + t.r.w + 4 && q.y > t.r.y - 4 && q.y < t.r.y + t.r.h + 4;
+  let arrastre = null;
+  t.svg.addEventListener("pointermove", e => {
+    const q = punto(e);
+    if (arrastre) {
+      const dx = q.x - arrastre.q.x, dy = q.y - arrastre.q.y, o = arrastre.r, i = arrastre.esquina;
+      if (i < 0) t.r = { ...o, x: o.x + dx, y: o.y + dy };
+      else {
+        let [x1, y1, x2, y2] = [o.x, o.y, o.x + o.w, o.y + o.h];
+        if (i === 0 || i === 3) x1 += dx; else x2 += dx;
+        if (i < 2) y1 += dy; else y2 += dy;
+        t.r = { x: Math.min(x1, x2), y: Math.min(y1, y2), w: Math.max(12, Math.abs(x2 - x1)), h: Math.max(12, Math.abs(y2 - y1)) };
+      }
+      pintar(t);
+      return;
+    }
+    const i = esquinaEn(q);
+    t.svg.style.cursor = i >= 0 ? (i % 2 ? "nesw-resize" : "nwse-resize") : dentro(q) ? "move" : "default";
+  });
+  t.svg.addEventListener("pointerdown", e => {
+    const q = punto(e), i = esquinaEn(q);
+    if (i < 0 && !dentro(q)) return;
+    arrastre = { q, r: { ...t.r }, esquina: i };
+    t.svg.setPointerCapture(e.pointerId);
+  });
+  t.svg.addEventListener("pointerup", () => arrastre = null);
+}
+
+function grupo(id, alElegir) {
+  document.querySelectorAll(`#${id} button`).forEach(b => b.addEventListener("click", () => {
+    document.querySelectorAll(`#${id} button`).forEach(o => o.classList.toggle("activo", o === b));
+    alElegir(b);
+    tarjetas.forEach(pintar);
+  }));
+}
+grupo("fondos", b => fondo = b.dataset.fondo);
+grupo("figuras", b => {
+  figura = b.dataset.figura;
+  // El texto ocupa una caja baja y ancha
+  tarjetas.forEach(t => t.r = figura === "texto" ? { x: 130, y: 140, w: 228, h: 40 } : { x: 140, y: 120, w: 200, h: 100 });
+});
+tarjetas.forEach(pintar);
+</script>
+</body>
+</html>

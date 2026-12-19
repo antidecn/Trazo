@@ -87,14 +87,15 @@ namespace Trazo {
         /// <summary>Descripción de un botón de la barra real al pasar el ratón; desaparece al salir o al pulsarlo.</summary>
         private void AttachTip(ToolStripItem item) {
             item.MouseEnter += (_, _) => {
-                // Con un desplegable abierto quedaría detrás de él (Windows tampoco las muestra entonces)
-                if (toolbar.Items.OfType<ToolStripDropDownItem>().Any(d => d.DropDown.Visible)) return;
-                // La barra del botón: la de herramientas o el recuadro de las guías
+                // La barra del botón: la de herramientas, el recuadro de las guías o la del elemento seleccionado
                 ToolStrip bar = item.Owner ?? toolbar;
+                // Con un desplegable abierto quedaría detrás de él (Windows tampoco las muestra entonces)
+                if (bar.Items.OfType<ToolStripDropDownItem>().Any(d => d.DropDown.Visible)) return;
                 Rectangle b = item.Bounds;
                 var anchor = new Rectangle(bar.Left + b.X, bar.Top, b.Width, bar.Height);
-                // Hacia fuera de la zona: debajo si la barra está por debajo de su centro
-                ShowTip(item.ToolTipText, anchor, below: bar.Top + bar.Height / 2 > selection.Top + selection.Height / 2);
+                // Hacia fuera de la zona (o del elemento): debajo si la barra está por debajo de su centro
+                bool below = bar == shapeBar ? shapeBarBelow : bar.Top + bar.Height / 2 > selection.Top + selection.Height / 2;
+                ShowTip(item.ToolTipText, anchor, below);
             };
             item.MouseLeave += (_, _) => HideTip();
             item.MouseDown += (_, _) => HideTip();

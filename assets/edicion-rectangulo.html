@@ -1,0 +1,282 @@
+<!DOCTYPE html>
+<!--
+  Rectángulo seleccionado: marco de la propuesta A, más ceñido al trazo, con una barra contextual cerca de la figura
+  que lleva su color de borde, relleno y grosor (lo que hoy está en la barra principal), duplicar y borrar.
+  Cada tarjeta es interactiva: arrastra las esquinas o el interior y usa los botones de la barra.
+-->
+<html lang="es">
+<head>
+<meta charset="utf-8">
+<title>Trazo · Barra contextual del rectángulo</title>
+<style>
+  @font-face { font-family: "JetBrains Mono"; src: url("JetBrainsMono-Regular.ttf"); }
+  * { box-sizing: border-box; }
+  body { margin: 0; padding: 32px 40px 48px; background: #0b0b0c; color: #e8e8ea;
+         font-family: "Segoe UI Variable Text", "Segoe UI", sans-serif; }
+  header { display: flex; align-items: center; gap: 18px; margin-bottom: 26px; }
+  h1 { margin: 0; font: 600 22px "Segoe UI Variable Display", "Segoe UI"; }
+  header p { margin: 4px 0 0; color: #8d8d93; font-size: 14px; }
+  .fondos { margin-left: auto; display: flex; gap: 6px; }
+  .fondos button { font: inherit; font-size: 13px; color: #c9c9ce; background: #1c1c1e; border: 1px solid #333;
+                   border-radius: 8px; padding: 6px 12px; cursor: pointer; }
+  .fondos button.activo { background: #fff; color: #111; border-color: #fff; }
+
+  .rejilla { display: grid; grid-template-columns: repeat(auto-fill, 480px); gap: 22px; }
+  .tarjeta { background: #1c1c1e; border: 1px solid #2c2c30; border-radius: 14px; overflow: hidden; }
+  .tarjeta h2 { margin: 0; font-size: 15px; font-weight: 600; display: flex; align-items: center; gap: 10px; }
+  .tarjeta h2 span { font: 12px "JetBrains Mono", monospace; color: #8d8d93; border: 1px solid #3a3a3e;
+                     border-radius: 6px; padding: 1px 7px; }
+  .texto { padding: 14px 18px 16px; }
+  .texto p { margin: 6px 0 0; color: #9d9da3; font-size: 13.5px; line-height: 1.45; }
+
+  /* El escenario mide lo mismo que el viewBox: 1 unidad del SVG = 1 px, la barra se coloca con las mismas cuentas */
+  .escenario { position: relative; width: 480px; height: 300px; overflow: hidden; }
+  .escenario > svg { display: block; width: 480px; height: 300px; touch-action: none; user-select: none; }
+
+  /* Barra contextual: el mismo vidrio oscuro que la barra principal, en pequeño */
+  .barra { position: absolute; display: flex; align-items: center; gap: 2px; height: 30px; padding: 0 4px;
+           background: #1c1c1eee; border: 1px solid #ffffff26; border-radius: 9px;
+           box-shadow: 0 4px 14px #0007; backdrop-filter: blur(8px); }
+  .barra.pestana { border-radius: 7px 7px 0 0; border-bottom: none; }
+  .barra.pestana.abajo { border-radius: 0 0 7px 7px; border-top: none; border-bottom: 1px solid #ffffff26; }
+  .barra button { width: 26px; height: 24px; display: grid; place-items: center; padding: 0; border: 0;
+                  background: none; border-radius: 6px; cursor: pointer; color: #ddd; }
+  .barra button:hover, .barra button.abierto { background: #ffffff1c; }
+  .barra .sep { width: 1px; height: 16px; background: #ffffff22; margin: 0 3px; }
+  .muestra { width: 14px; height: 14px; border-radius: 50%; border: 1.5px solid #fff; }
+  .muestra.hueco { background: none !important; border: 1.5px solid #fff; position: relative; overflow: hidden; }
+  .muestra.hueco::after { content: ""; position: absolute; left: -2px; top: 5px; width: 18px; height: 1.5px;
+                          background: #ff6b63; transform: rotate(-45deg); }
+  .relleno { width: 14px; height: 14px; border-radius: 3px; border: 1.5px solid #fff; }
+
+  /* Desplegables de la barra */
+  .menu { position: absolute; display: none; padding: 6px; gap: 4px; background: #1c1c1ef5; border: 1px solid #ffffff26;
+          border-radius: 9px; box-shadow: 0 6px 18px #0008; z-index: 2; }
+  .menu.visible { display: flex; }
+  .menu button { width: 24px; height: 24px; display: grid; place-items: center; border: 0; padding: 0;
+                 background: none; border-radius: 6px; cursor: pointer; }
+  .menu button:hover, .menu button.elegido { background: #ffffff22; }
+  .menu .grosor { width: 46px; color: #ddd; font: 11px "JetBrains Mono", monospace; display: flex; gap: 5px; align-items: center; justify-content: center; }
+</style>
+</head>
+<body>
+<header>
+  <div>
+    <h1>Rectángulo seleccionado · marco A con barra contextual</h1>
+    <p>Arrastra las esquinas o el interior; prueba los botones de la barra. Súbelo arriba del todo para ver cómo se da la vuelta.</p>
+  </div>
+  <div class="fondos">
+    <button data-fondo="oscuro" class="activo">Oscuro</button>
+    <button data-fondo="claro">Claro</button>
+    <button data-fondo="color">Color</button>
+  </div>
+</header>
+<div class="rejilla" id="rejilla"></div>
+
+<script>
+const PALETA = ["#e61e1e", "#ff7800", "#ffc800", "#28b450", "#0096ff", "#283cc8", "#963cdc", "#f050a0", "#ffffff", "#000000"];
+const GROSORES = [2, 3, 5, 8];
+const ALTO_BARRA = 30;
+
+const FONDOS = {
+  oscuro: `<rect width="100%" height="100%" fill="#202124"/>
+           <rect x="24" y="22" width="140" height="10" rx="5" fill="#3c4043"/>
+           <rect x="24" y="44" width="260" height="8" rx="4" fill="#2f3134"/>
+           <rect x="24" y="60" width="220" height="8" rx="4" fill="#2f3134"/>
+           <rect x="300" y="190" width="150" height="80" rx="10" fill="#2b2d30"/>`,
+  claro:  `<rect width="100%" height="100%" fill="#f6f7fb"/>
+           <rect x="24" y="22" width="140" height="10" rx="5" fill="#d9dbe6"/>
+           <rect x="24" y="44" width="260" height="8" rx="4" fill="#e9eaf2"/>
+           <rect x="24" y="60" width="220" height="8" rx="4" fill="#e9eaf2"/>
+           <rect x="300" y="190" width="150" height="80" rx="10" fill="#fff" stroke="#e9eaf2"/>`,
+  color:  `<defs><linearGradient id="g" x1="0" y1="0" x2="1" y2="1">
+             <stop offset="0" stop-color="#5b5bf0"/><stop offset=".6" stop-color="#b05cff"/><stop offset="1" stop-color="#ff8a4c"/>
+           </linearGradient></defs>
+           <rect width="100%" height="100%" fill="url(#g)"/>
+           <rect x="24" y="22" width="140" height="10" rx="5" fill="#ffffff55"/>
+           <rect x="24" y="44" width="260" height="8" rx="4" fill="#ffffff33"/>`,
+};
+
+/*
+  Variantes: cuánto se separa el marco del trazo (hueco) y dónde va la barra respecto al marco.
+  "lado": arriba o abajo; "alinear": centro o izquierda; "separacion": px entre marco y barra; "pestana": unida al marco.
+*/
+const VARIANTES = [
+  { clave: "A1", nombre: "Ceñido · barra centrada encima", hueco: 2, lado: "arriba", alinear: "centro", separacion: 6,
+    texto: "El marco discontinuo a 2 px del trazo (antes 6). La barra flota justo encima, centrada, a 6 px." },
+  { clave: "A2", nombre: "Ceñido · barra a la izquierda", hueco: 2, lado: "arriba", alinear: "izquierda", separacion: 6,
+    texto: "Igual, pero la barra empieza en la esquina del marco: el ojo la encuentra donde empieza la figura." },
+  { clave: "A3", nombre: "Ceñido · barra como pestaña", hueco: 2, lado: "arriba", alinear: "izquierda", separacion: 0, pestana: true,
+    texto: "La barra sale del propio marco, sin hueco, como una pestaña de la figura. La más pegada." },
+  { clave: "A4", nombre: "Pegado al trazo · barra debajo", hueco: 0, lado: "abajo", alinear: "centro", separacion: 6,
+    texto: "El marco va por el borde exterior del trazo y la barra debajo, para no tapar lo que hay encima de la figura." },
+];
+
+function marcoDe(r, v) {
+  const g = r.grosor / 2 + v.hueco;
+  return { x: r.x - g, y: r.y - g, w: r.w + 2 * g, h: r.h + 2 * g };
+}
+const esquinas = f => [[f.x, f.y], [f.x + f.w, f.y], [f.x + f.w, f.y + f.h], [f.x, f.y + f.h]];
+
+let fondo = "oscuro";
+const tarjetas = VARIANTES.map(crearTarjeta);
+
+function crearTarjeta(v) {
+  const el = document.createElement("div");
+  el.className = "tarjeta";
+  el.innerHTML = `
+    <div class="escenario">
+      <svg viewBox="0 0 480 300"></svg>
+      <div class="barra${v.pestana ? " pestana" : ""}">
+        <button data-menu="borde" title="Color del borde"><span class="muestra"></span></button>
+        <button data-menu="relleno" title="Relleno"><span class="relleno"></span></button>
+        <button data-menu="grosor" title="Grosor"><svg width="16" height="16" viewBox="0 0 16 16"><line x1="2" y1="4" x2="14" y2="4" stroke="#ddd" stroke-width="1"/><line x1="2" y1="8" x2="14" y2="8" stroke="#ddd" stroke-width="2"/><line x1="2" y1="12.5" x2="14" y2="12.5" stroke="#ddd" stroke-width="3"/></svg></button>
+        <span class="sep"></span>
+        <button data-accion="duplicar" title="Duplicar"><svg width="16" height="16" viewBox="0 0 16 16" fill="none" stroke="#ddd" stroke-width="1.4"><rect x="2" y="2" width="9" height="9" rx="2"/><rect x="5.5" y="5.5" width="9" height="9" rx="2" fill="#1c1c1e"/></svg></button>
+        <button data-accion="borrar" title="Borrar"><svg width="16" height="16" viewBox="0 0 16 16" fill="none" stroke="#ff6b63" stroke-width="1.4" stroke-linecap="round" stroke-linejoin="round"><path d="M2.5 4.5h11M5.5 4.5V3h5v1.5M4 4.5l.7 9h6.6l.7-9"/></svg></button>
+      </div>
+      <div class="menu" data-de="borde"></div>
+      <div class="menu" data-de="relleno"></div>
+      <div class="menu" data-de="grosor"></div>
+    </div>
+    <div class="texto"><h2><span>${v.clave}</span>${v.nombre}</h2><p>${v.texto}</p></div>`;
+  document.getElementById("rejilla").append(el);
+
+  const t = { v, el, svg: el.querySelector("svg"), barra: el.querySelector(".barra"),
+              r: { x: 140, y: 110, w: 200, h: 110, borde: "#e61e1e", relleno: null, grosor: 3 }, visible: true };
+  montarMenus(t);
+  arrastrable(t);
+  return t;
+}
+
+function pintar(t) {
+  const { r, v } = t;
+  const figura = `<rect x="${r.x}" y="${r.y}" width="${r.w}" height="${r.h}" fill="${r.relleno ?? "none"}"
+                   stroke="${r.borde ?? "none"}" stroke-width="${r.grosor}"/>`;
+  let sel = "";
+  if (t.visible) {
+    const f = marcoDe(r, v);
+    sel = `<rect x="${f.x}" y="${f.y}" width="${f.w}" height="${f.h}" fill="none" stroke="#0007" stroke-width="3" stroke-dasharray="1.33 1"/>
+           <rect x="${f.x}" y="${f.y}" width="${f.w}" height="${f.h}" fill="none" stroke="#fff" stroke-dasharray="4 3"/>
+           ${esquinas(f).map(([x, y]) => `<rect x="${x - 3.5}" y="${y - 3.5}" width="7" height="7" fill="#fff" stroke="#46464c"/>`).join("")}`;
+  }
+  t.svg.innerHTML = FONDOS[fondo] + (t.visible ? figura + sel : figura);
+  colocarBarra(t);
+}
+
+/** La barra va al lado elegido; si no cabe (borde del escenario), se da la vuelta al otro. */
+function colocarBarra(t) {
+  const { barra, v } = t;
+  barra.style.display = t.visible ? "flex" : "none";
+  if (!t.visible) return;
+  const f = marcoDe(t.r, v), ancho = barra.offsetWidth;
+  // Con pestaña, la barra pisa 3 px el marco para cubrir su tirador de esquina y quedar unida
+  const solape = v.pestana ? 3 : 0;
+  const arriba = f.y - v.separacion - ALTO_BARRA + solape, abajo = f.y + f.h + v.separacion - solape;
+  let encima = v.lado === "arriba" ? arriba >= 4 : abajo + ALTO_BARRA > 296;
+  barra.classList.toggle("abajo", !encima);
+  const y = encima ? arriba : abajo;
+  let x = v.alinear === "centro" ? f.x + f.w / 2 - ancho / 2 : f.x - (v.pestana ? 3.5 : 0);
+  x = Math.max(4, Math.min(480 - ancho - 4, x));
+  barra.style.left = `${x}px`;
+  barra.style.top = `${y}px`;
+  t.menus.forEach(m => m.classList.contains("visible") && colocarMenu(t, m));
+}
+
+function montarMenus(t) {
+  const menu = n => t.el.querySelector(`.menu[data-de="${n}"]`);
+  const muestras = conNinguno =>
+    (conNinguno ? [null] : []).concat(PALETA).map(c => `<button data-color="${c ?? ""}" title="${c ?? "Sin color"}">
+       <span class="muestra${c ? "" : " hueco"}" style="background:${c ?? "none"}; ${c === "#ffffff" ? "border-color:#888" : ""}"></span></button>`).join("");
+  menu("borde").innerHTML = muestras(true);
+  menu("relleno").innerHTML = muestras(true);
+  menu("grosor").innerHTML = GROSORES.map(g => `<button class="grosor" data-grosor="${g}">
+       <svg width="14" height="10"><line x1="0" y1="5" x2="14" y2="5" stroke="#ddd" stroke-width="${g}"/></svg>${g}</button>`).join("");
+  t.menus = [...t.el.querySelectorAll(".menu")];
+
+  t.barra.addEventListener("pointerdown", e => e.stopPropagation());
+  t.barra.addEventListener("click", e => {
+    const b = e.target.closest("button");
+    if (!b) return;
+    if (b.dataset.accion === "borrar") { t.visible = false; cerrarMenus(t); pintar(t); setTimeout(() => { t.visible = true; pintar(t); }, 900); return; }
+    if (b.dataset.accion === "duplicar") { t.r = { ...t.r, x: t.r.x + 14, y: t.r.y + 14 }; pintar(t); return; }
+    const m = menu(b.dataset.menu), abrir = !m.classList.contains("visible");
+    cerrarMenus(t);
+    if (abrir) { m.classList.add("visible"); b.classList.add("abierto"); colocarMenu(t, m); }
+  });
+  t.menus.forEach(m => m.addEventListener("click", e => {
+    const b = e.target.closest("button");
+    if (!b) return;
+    if (m.dataset.de === "grosor") t.r.grosor = +b.dataset.grosor;
+    else t.r[m.dataset.de] = b.dataset.color || null;
+    cerrarMenus(t);
+    actualizarBotones(t);
+    pintar(t);
+  }));
+  actualizarBotones(t);
+}
+
+/** El desplegable se abre hacia fuera de la figura: encima de la barra si está arriba, debajo si está abajo. */
+function colocarMenu(t, m) {
+  const b = t.barra, boton = b.querySelector(`[data-menu="${m.dataset.de}"]`);
+  const fuera = b.classList.contains("abajo") ? b.offsetTop + ALTO_BARRA + 4 : b.offsetTop - m.offsetHeight - 4;
+  const y = fuera < 4 || fuera + m.offsetHeight > 296 ? b.offsetTop + ALTO_BARRA + 4 : fuera;
+  m.style.left = `${Math.max(4, Math.min(480 - m.offsetWidth - 4, b.offsetLeft + boton.offsetLeft - 6))}px`;
+  m.style.top = `${y}px`;
+}
+
+function cerrarMenus(t) {
+  t.menus.forEach(m => m.classList.remove("visible"));
+  t.barra.querySelectorAll(".abierto").forEach(b => b.classList.remove("abierto"));
+}
+
+function actualizarBotones(t) {
+  const borde = t.barra.querySelector(".muestra"), relleno = t.barra.querySelector(".relleno");
+  borde.classList.toggle("hueco", !t.r.borde);
+  borde.style.background = t.r.borde ?? "none";
+  relleno.style.background = t.r.relleno ?? "repeating-linear-gradient(45deg, transparent 0 3px, #ffffff55 3px 4px)";
+  t.el.querySelectorAll("[data-grosor]").forEach(b => b.classList.toggle("elegido", +b.dataset.grosor === t.r.grosor));
+}
+
+function arrastrable(t) {
+  const punto = e => { const q = new DOMPoint(e.clientX, e.clientY).matrixTransform(t.svg.getScreenCTM().inverse()); return { x: q.x, y: q.y }; };
+  const esquinaEn = q => esquinas(marcoDe(t.r, t.v)).findIndex(([x, y]) => Math.hypot(q.x - x, q.y - y) < 10);
+  const dentro = q => q.x > t.r.x - 4 && q.x < t.r.x + t.r.w + 4 && q.y > t.r.y - 4 && q.y < t.r.y + t.r.h + 4;
+  let arrastre = null;
+
+  t.svg.addEventListener("pointermove", e => {
+    const q = punto(e);
+    if (arrastre) {
+      const dx = q.x - arrastre.q.x, dy = q.y - arrastre.q.y, o = arrastre.r, i = arrastre.esquina;
+      if (i < 0) t.r = { ...t.r, x: o.x + dx, y: o.y + dy };
+      else {
+        let [x1, y1, x2, y2] = [o.x, o.y, o.x + o.w, o.y + o.h];
+        if (i === 0 || i === 3) x1 += dx; else x2 += dx;
+        if (i < 2) y1 += dy; else y2 += dy;
+        t.r = { ...t.r, x: Math.min(x1, x2), y: Math.min(y1, y2), w: Math.max(12, Math.abs(x2 - x1)), h: Math.max(12, Math.abs(y2 - y1)) };
+      }
+      pintar(t);
+      return;
+    }
+    const i = esquinaEn(q);
+    t.svg.style.cursor = i >= 0 ? (i % 2 ? "nesw-resize" : "nwse-resize") : dentro(q) ? "move" : "default";
+  });
+  t.svg.addEventListener("pointerdown", e => {
+    cerrarMenus(t);
+    const q = punto(e), i = esquinaEn(q);
+    if (i < 0 && !dentro(q)) return;
+    arrastre = { q, r: { ...t.r }, esquina: i };
+    t.svg.setPointerCapture(e.pointerId);
+  });
+  t.svg.addEventListener("pointerup", () => arrastre = null);
+}
+
+document.querySelectorAll(".fondos button").forEach(b => b.addEventListener("click", () => {
+  fondo = b.dataset.fondo;
+  document.querySelectorAll(".fondos button").forEach(o => o.classList.toggle("activo", o === b));
+  tarjetas.forEach(pintar);
+}));
+tarjetas.forEach(pintar);
+</script>
+</body>
+</html>

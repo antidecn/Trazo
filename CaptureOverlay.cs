@@ -121,17 +121,12 @@ namespace Trazo {
         /// <summary>Última flecha elegida (normal o pintada): la que activa el botón.</summary>
         private Tool arrowTool;
         private ToolStripButton guidesButton = null!;
-        private ToolStripButton strokeButton = null!;
-        private ToolStripButton fillButton = null!;
-        private ToolStripDropDownButton widthButton = null!;
-        // Texto: el botón activa la herramienta y su desplegable elige fuente y tamaño (submenús)
-        private ToolStripSplitButton textButton = null!;
+        // Fuente y tamaño del texto: submenús del desplegable de la barra del texto
         private ToolStripMenuItem fontMenu = null!;
         private ToolStripMenuItem sizeMenu = null!;
-        // Subrayador: el botón activa la herramienta y su desplegable elige el color
+        // Subrayador: el botón activa la herramienta y la barra del subrayado seleccionado elige el color
         // (los pastel de HighlighterShape.Pastels y, el último, el personalizado)
-        private ToolStripSplitButton highlighterButton = null!;
-        private SwatchRow highlighterSwatches = null!;
+        private ToolStripButton highlighterButton = null!;
         private int highlighterIndex;
         private Color highlighterCustom;
         private Bitmap? toolbarBackdrop;
@@ -179,6 +174,10 @@ namespace Trazo {
             Text = "Trazo";
             SetStyle(ControlStyles.AllPaintingInWmPaint | ControlStyles.UserPaint | ControlStyles.OptimizedDoubleBuffer, true);
 
+            // La barra del elemento va primero: lleva los menús de texto que la principal pone al día al crearse,
+            // y queda por encima de las otras si se solapan
+            shapeBar = BuildShapeBar();
+            Controls.Add(shapeBar);
             toolbarLayout = ToolbarLayout.Load(settings);
             toolbar = BuildToolbar();
             ApplyToolbarLayout();
@@ -189,6 +188,7 @@ namespace Trazo {
             SetTool(Enum.TryParse(settings.LastTool, out Tool last) && IsDrawingTool(last) ? last : Tool.Arrow);
 
             statusTimer.Tick += (_, _) => ShowStatus(null);
+            frameDashTimer.Tick += (_, _) => AdvanceFrameDash();
             tipTimer.Tick += (_, _) => PlaceTip();
             caretTimer.Tick += (_, _) => {
                 caretVisible = !caretVisible;
@@ -245,6 +245,7 @@ namespace Trazo {
         protected override void Dispose(bool disposing) {
             if (disposing) {
                 statusTimer.Dispose();
+                frameDashTimer.Dispose();
                 tipTimer.Dispose();
                 caretTimer.Dispose();
                 fadeTimer.Dispose();
@@ -254,6 +255,7 @@ namespace Trazo {
                 hintKeyFont?.Dispose();
                 toolbarBackdrop?.Dispose();
                 guidesBackdrop?.Dispose();
+                shapeBarBackdrop?.Dispose();
                 DisposeCustomizerImages();
                 magnifierCard?.Dispose();
                 foreach (Font f in previewFonts) f.Dispose();
@@ -268,7 +270,7 @@ namespace Trazo {
                         }
                     }
                 }
-                DisposeItems(toolbarItems.Values.Append(customizeButton).Append(guidesButton));
+                DisposeItems(toolbarItems.Values.Append(customizeButton).Append(guidesButton).Concat(shapeBar.Items.Cast<ToolStripItem>()));
                 uiFont.Dispose();
                 cards.Dispose();
             }
@@ -409,94 +411,21 @@ namespace Trazo {
                     Icons.Create(rounded ? IconKind.PathArrowRounded : IconKind.PathArrowStraight, iconSize, Icons.LightInk)) {
                     Tag = rounded ? ArrowMode.Rounded : ArrowMode.Straight,
                 };
-                item.Click += (_, _) => SetPathMode(rounded);
+                item.Click += (_, _) => {
+                    SetPathMode(rounded);
+                    SetTool(Tool.PathArrow);
+                };
                 arrowButton.DropDownItems.Add(item);
             }
+            DarkMenu.Style(arrowButton);
             UpdateArrowButton();
             AddTool(Tool.Line, IconKind.Line, "Línea (L)\nMayús: horizontal / vertical");
-            highlighterButton = SplitTool("Highlighter", "Subrayador (H)\nA mano alzada · Mayús: recto\nH otra vez: siguiente color",
-                                          () => SetTool(Tool.Highlighter));
-            highlighterSwatches = new SwatchRow();
-            highlighterSwatches.Picked += index => {
-                // La última muestra (la del lápiz) abre el selector para elegir el color personalizado
-                if (index == HighlighterShape.Pastels.Length) {
-                    Color? c = PickWithDialog(highlighterCustom);
-                    if (c == null) return;
-                    highlighterCustom = c.Value;
-                    settings.HighlighterCustomColorValue = highlighterCustom;
-                }
-                SetHighlighterColor(index);
-            };
-            highlighterButton.DropDownItems.Add(highlighterSwatches);
+            // Su icono lleva el color con el que se subraya; el color se cambia en la barra del subrayado seleccionado
+            highlighterButton = Add("Highlighter", NewIconButton("Subrayador (H)\nA mano alzada · Mayús: recto\nH otra vez: siguiente color",
+                                                                 null, () => SetTool(Tool.Highlighter)));
+            toolButtons[Tool.Highlighter] = highlighterButton;
             UpdateHighlighterButton();
-            textButton = SplitTool("Text", "Texto (T)\nIntro: aceptar · Mayús+Intro: nueva línea\nDoble clic en un texto seleccionado para editarlo\n" +
-                                   "Desplegable: fuente y tamaño", () => SetTool(Tool.Text));
-            textButton.Image = Icons.Create(IconKind.Text, iconSize, Icons.LightInk);
-
-            // Fuente y tamaño: se aplican al texto seleccionado o en edición, y a los siguientes
-            fontMenu = new ToolStripMenuItem("Fuente");
-            var installed = new HashSet<string>(FontFamily.Families.Select(f => f.Name), StringComparer.OrdinalIgnoreCase);
-            foreach (string name in CommonFonts.Where(installed.Contains)) {
-                var item = new ToolStripMenuItem(name) { Font = new Font(name, 10f), Tag = name };
-                previewFonts.Add(item.Font);
-                item.Click += (_, _) => SetTextFont(name);
-                fontMenu.DropDownItems.Add(item);
-            }
-            fontMenu.DropDownItems.Add(new ToolStripSeparator());
-            fontMenu.DropDownItems.Add("Otra fuente…", null, (_, _) => PickOtherFont());
-
-            sizeMenu = new ToolStripMenuItem("Tamaño");
-            foreach (float s in TextSizes) {
-                var item = new ToolStripMenuItem($"{s} px") { Tag = s };
-                item.Click += (_, _) => SetTextSize(s);
-                sizeMenu.DropDownItems.Add(item);
-            }
-            textButton.DropDownItems.Add(fontMenu);
-            textButton.DropDownItems.Add(sizeMenu);
-
-            ToolStripDropDownButton DropDown(string key, string tip) {
-                var b = new ToolStripDropDownButton {
-                    DisplayStyle = ToolStripItemDisplayStyle.Image,
-                    ToolTipText = tip,
-                    AutoToolTip = false,
-                    Padding = new Padding((int)Math.Round(3 * scale)),
-                    Margin = new Padding(1, 0, 1, 0),
-                };
-                return Add(key, b);
-            }
-
-            // Borde y relleno: abren el selector de color, que también ofrece "Sin color"
-            // Su icono es la muestra del color, que se pone en UpdateSwatches
-            ToolStripButton ColorButton(string key, string tip, Action onClick) => Add(key, NewIconButton(tip, null, onClick));
-
-            strokeButton = ColorButton("Stroke", "Color del borde, flecha y texto\nSin color: rectángulos y elipses sin borde", () => {
-                if (!PickWithDialogOrNone(noStroke ? null : strokeColor, out Color? c)) return;
-                noStroke = c == null;
-                if (c is Color color) strokeColor = color;
-                DrawingStyleChanged(SetStroke);
-            });
-            fillButton = ColorButton("Fill", "Color de relleno de rectángulos, elipses y texto", () => {
-                if (!PickWithDialogOrNone(fillColor, out Color? c)) return;
-                fillColor = c;
-                DrawingStyleChanged(SetFill);
-            });
-
-            widthButton = DropDown("Width", "Grosor de líneas y bordes");
-            foreach (float w in Widths) {
-                var item = new ToolStripMenuItem($"{w} px", Icons.Line(w, iconSize, Icons.LightInk));
-                item.Click += (_, _) => {
-                    strokeWidth = w;
-                    DrawingStyleChanged(s => s.Width = strokeWidth);
-                };
-                widthButton.DropDownItems.Add(item);
-            }
-
-            // Desplegables oscuros, como el menú de la bandeja (también los submenús de fuente y tamaño)
-            foreach (ToolStripDropDownItem dd in new ToolStripDropDownItem[] { arrowButton, highlighterButton, textButton, fontMenu, sizeMenu, widthButton }) {
-                DarkMenu.Style(dd);
-            }
-            // El del subrayador solo lleva la fila de muestras: sin la columna de los iconos
-            ((ToolStripDropDownMenu)highlighterButton.DropDown).ShowImageMargin = false;
+            AddTool(Tool.Text, IconKind.Text, "Texto (T)\nIntro: aceptar · Mayús+Intro: nueva línea\nDoble clic en un texto seleccionado para editarlo");
 
             AddTool(Tool.Pixelate, IconKind.Pixelate, "Pixelar (P)\nOculta lo que hay debajo de la zona");
             AddTool(Tool.Picker, IconKind.Picker, "Cuentagotas (I)\nCopia el color de un píxel");
@@ -520,9 +449,48 @@ namespace Trazo {
             customizeButton.Click += (_, _) => StartCustomizing();
             foreach (ToolStripItem item in toolbarItems.Values.Append(customizeButton)) AttachTip(item);
 
-            UpdateSwatches();
             UpdateTextControls();
             return strip;
+        }
+
+        /// <summary>
+        /// Elige el color de borde partiendo de <paramref name="current"/> (null: sin color) y lo aplica.
+        /// "Sin color" solo se ofrece en rectángulos y elipses: flechas, líneas y textos siempre llevan color.
+        /// </summary>
+        private void PickStroke(Color? current, bool allowNone) {
+            Color? c;
+            if (allowNone) {
+                if (!PickWithDialogOrNone(current, out c)) return;
+            } else {
+                c = PickWithDialog(current ?? strokeColor);
+                if (c == null) return;
+            }
+            noStroke = c == null;
+            if (c is Color color) strokeColor = color;
+            DrawingStyleChanged(SetStroke);
+        }
+
+        /// <summary>Elige el relleno partiendo de <paramref name="current"/> (null: sin relleno) y lo aplica.</summary>
+        private void PickFill(Color? current) {
+            if (!PickWithDialogOrNone(current, out Color? c)) return;
+            fillColor = c;
+            DrawingStyleChanged(SetFill);
+        }
+
+        /// <summary>Opciones de grosor de un desplegable; el marcado lo pone quien lo muestra.</summary>
+        private void AddWidthItems(ToolStripDropDownItem button) {
+            foreach (float w in Widths) {
+                var item = new ToolStripMenuItem($"{w} px", Icons.Line(w, iconSize, Icons.LightInk)) { Tag = w };
+                item.Click += (_, _) => {
+                    strokeWidth = w;
+                    DrawingStyleChanged(s => s.Width = strokeWidth);
+                };
+                button.DropDownItems.Add(item);
+            }
+        }
+
+        private static void CheckWidth(ToolStripDropDownItem button, float width) {
+            foreach (ToolStripMenuItem item in button.DropDownItems) item.Checked = item.Tag is float w && w == width;
         }
 
         private void SetFill(Shape s) {
@@ -530,10 +498,15 @@ namespace Trazo {
         }
 
         /// <summary>Color de borde de un elemento: los rectángulos y elipses pueden ir sin borde; el resto, siempre con color.</summary>
-        private Color StrokeFor(Shape s) => noStroke && s is RectangleShape or EllipseShape ? Color.Transparent : strokeColor;
+        private Color StrokeFor(Shape s) => noStroke && CanHaveNoStroke(s) ? Color.Transparent : strokeColor;
+
+        private static bool CanHaveNoStroke(Shape s) => s is RectangleShape or EllipseShape;
+
+        /// <summary>Color de borde de un elemento, o null si va sin borde.</summary>
+        private static Color? StrokeOrNone(Shape s) => s.Stroke.A == 0 ? null : s.Stroke;
 
         private void SetStroke(Shape s) {
-            // Los subrayados tienen sus propios colores, en su desplegable, y el pixelado no tiene borde
+            // Los subrayados tienen sus propios colores, en la barra del subrayado, y el pixelado no tiene borde
             if (s is not HighlighterShape and not PixelateShape) s.Stroke = StrokeFor(s);
         }
 
@@ -546,7 +519,6 @@ namespace Trazo {
                 settingsChanged = true;
             }
             UpdateArrowButton();
-            if (tool != Tool.PathArrow) SetTool(Tool.PathArrow);
         }
 
         private Color HighlighterColor => highlighterIndex < HighlighterShape.Pastels.Length
@@ -562,25 +534,35 @@ namespace Trazo {
                 settingsChanged = true;
             }
             UpdateHighlighterButton();
-            if (tool != Tool.Highlighter) SetTool(Tool.Highlighter);
         }
 
-        /// <summary>El icono del botón lleva el color elegido, que queda marcado en el desplegable.</summary>
+        /// <summary>
+        /// Elige el color del subrayador con el selector de color. Si es uno de los pastel se recuerda como tal;
+        /// si no, pasa a ser el personalizado (H con la herramienta sigue pasando por los pastel y el personalizado).
+        /// </summary>
+        private void PickHighlighterColor(Color current) {
+            if (PickWithDialog(current) is not Color color) return;
+            int index = Array.FindIndex(HighlighterShape.Pastels, p => p.ToArgb() == color.ToArgb());
+            if (index < 0) {
+                highlighterCustom = color;
+                settings.HighlighterCustomColorValue = color;
+                index = HighlighterShape.Pastels.Length;
+            }
+            SetHighlighterColor(index);
+        }
+
+        /// <summary>El icono del botón lleva el color con el que se subraya.</summary>
         private void UpdateHighlighterButton() {
             highlighterButton.Image?.Dispose();
             highlighterButton.Image = Icons.Highlighter(HighlighterColor, iconSize, Icons.LightInk);
-            highlighterSwatches.SetColors(HighlighterShape.Pastels.Append(highlighterCustom).ToArray(), highlighterIndex);
         }
 
         private enum ArrowMode { Simple, Straight, Rounded }
 
         private ArrowMode CurrentArrowMode => arrowTool == Tool.Arrow ? ArrowMode.Simple : pathRounded ? ArrowMode.Rounded : ArrowMode.Straight;
 
-        /// <summary>Si la herramienta de un botón con desplegable (flechas o texto) es la elegida.</summary>
-        private bool IsActive(ToolStripSplitButton button) =>
-            button == arrowButton ? tool is Tool.Arrow or Tool.PathArrow
-            : button == highlighterButton ? tool == Tool.Highlighter
-            : button == textButton && tool == Tool.Text;
+        /// <summary>Si la herramienta del botón con desplegable (el de las flechas) es la elegida.</summary>
+        private bool IsActive(ToolStripSplitButton button) => button == arrowButton && tool is Tool.Arrow or Tool.PathArrow;
 
         /// <summary>El icono del botón de flechas es el de la última flecha usada, que queda marcada en el desplegable.</summary>
         private void UpdateArrowButton() {
@@ -607,7 +589,9 @@ namespace Trazo {
         /// <summary>Cualquier fuente instalada, con el diálogo de fuentes de Windows.</summary>
         private void PickOtherFont() {
             // El diálogo trabaja en puntos; el texto de Trazo, en píxeles de la captura
-            using var current = new Font(textFont, Math.Max(1, textSize * 72f / 96f));
+            // Parte de la fuente del texto seleccionado o en edición, o de la de los siguientes
+            TextShape? text = editingText ?? selected as TextShape;
+            using var current = new Font(text?.FontFamily ?? textFont, Math.Max(1, (text?.FontSize ?? textSize) * 72f / 96f));
             using var dialog = new FontDialog {
                 Font = current,
                 ShowEffects = false,
@@ -627,7 +611,7 @@ namespace Trazo {
         }
 
         /// <summary>
-        /// El desplegable de Texto muestra la fuente y el tamaño del texto seleccionado o en edición
+        /// El desplegable de la barra del texto muestra la fuente y el tamaño del texto seleccionado o en edición
         /// (o los que se usarán en el siguiente).
         /// </summary>
         private void UpdateTextControls() {
@@ -645,25 +629,12 @@ namespace Trazo {
             }
         }
 
-        private void UpdateSwatches() {
-            strokeButton.Image?.Dispose();
-            strokeButton.Image = Icons.Stroke(noStroke ? null : strokeColor, iconSize);
-            fillButton.Image?.Dispose();
-            fillButton.Image = Icons.Fill(fillColor, iconSize);
-            widthButton.Image?.Dispose();
-            widthButton.Image = Icons.Line(strokeWidth, iconSize, Icons.LightInk);
-            foreach (ToolStripMenuItem item in widthButton.DropDownItems) {
-                item.Checked = item.Text == $"{strokeWidth} px";
-            }
-        }
-
         /// <summary>
         /// Aplica el cambio (solo esa propiedad) al elemento seleccionado o al texto en edición,
         /// y recuerda el estilo para la próxima captura y el próximo arranque.
         /// </summary>
         private void DrawingStyleChanged(Action<Shape> apply) {
             ApplyStyleToSelected(apply);
-            UpdateSwatches();
             UpdateTextControls();
             settings.StrokeColorValue = strokeColor;
             settings.NoStroke = noStroke;
@@ -711,8 +682,6 @@ namespace Trazo {
             }
             // El botón partido no tiene estado marcado: el renderizador lo resalta según la herramienta
             arrowButton.Invalidate();
-            highlighterButton.Invalidate();
-            textButton.Invalidate();
             if (IsDrawingTool(t) && settings.LastTool != t.ToString()) {
                 settings.LastTool = t.ToString();
                 settingsChanged = true;
@@ -739,13 +708,18 @@ namespace Trazo {
             guidesBackdrop = CreateBlurredBackdrop(guidesBar.Bounds);
         }
 
-        /// <summary>Las dos barras se muestran y ocultan a la vez.</summary>
+        /// <summary>Las dos barras se muestran y ocultan a la vez; la del elemento seleccionado, con ellas.</summary>
         private bool ToolbarsVisible {
             set {
                 toolbar.Visible = value;
                 guidesBar.Visible = value;
+                UpdateShapeBar();
             }
         }
+
+        /// <summary>Fondo difuminado de cada barra de cristal.</summary>
+        private Bitmap? BackdropFor(ToolStrip bar) =>
+            bar == guidesBar ? guidesBackdrop : bar == shapeBar ? shapeBarBackdrop : toolbarBackdrop;
 
         /// <summary>
         /// El recuadro de las guías y, a su derecha con un hueco, la barra de herramientas: se colocan como un solo bloque
@@ -838,7 +812,7 @@ namespace Trazo {
         protected override void OnInvalidated(InvalidateEventArgs e) {
             base.OnInvalidated(e);
             // Las barras pintan lo que tienen detrás (esquinas transparentes): se repintan si eso cambia
-            foreach (ToolStrip bar in new[] { toolbar, guidesBar }) {
+            foreach (ToolStrip bar in new[] { toolbar, guidesBar, shapeBar }) {
                 if (bar is { Visible: true } && e.InvalidRect.IntersectsWith(bar.Bounds)) bar.Invalidate();
             }
         }
@@ -859,7 +833,7 @@ namespace Trazo {
             protected override void OnRenderToolStripBackground(ToolStripRenderEventArgs e) {
                 using var edge = new Pen(GlassEdge, 1f);
                 owner.DrawGlass(e.Graphics, new Rectangle(Point.Empty, e.ToolStrip.Size),
-                    e.ToolStrip == owner.guidesBar ? owner.guidesBackdrop : owner.toolbarBackdrop, 205, edge);
+                    owner.BackdropFor(e.ToolStrip), 205, edge);
             }
 
             protected override void OnRenderToolStripBorder(ToolStripRenderEventArgs e) {
@@ -951,10 +925,13 @@ namespace Trazo {
 
                 if (editingText != null && textEditor != null) DrawCaret(g, editingText, textEditor.SelectionStart);
 
-                DrawSelectionFrame(g);
-
-                if (phase == Phase.Editing) DrawSelectionHandles(g);
-                DrawMoveHandle(g);
+                // El borde de la zona y sus escuadras solo si se repinta algo de su franja: dibujarlos crea pinceles
+                // y trazados, y la mayoría de repintados (mover un elemento, la línea del marco) caen dentro de la zona
+                if (TouchesSelectionEdge(clip)) {
+                    DrawSelectionFrame(g);
+                    if (phase == Phase.Editing) DrawSelectionHandles(g);
+                }
+                if (clip.IntersectsWith(MoveHandleBounds)) DrawMoveHandle(g);
                 // Lo seleccionado o el texto que se escribe, encima de los tiradores de la zona
                 DrawShapeHandles(g, HandleTarget);
                 if (phase == Phase.Selecting || resizing != Edge.None) DrawSizeLabel(g);
@@ -971,6 +948,16 @@ namespace Trazo {
 
         /// <summary>Radio de las esquinas de la zona: solo es un detalle visual, la captura sigue siendo rectangular.</summary>
         private int SelectionRadius => Math.Min((int)Math.Round(4 * scale), Math.Min(selection.Width, selection.Height) / 2);
+
+        /// <summary>
+        /// Si <paramref name="clip"/> toca la franja del borde de la zona: el borde, sus esquinas redondeadas y las
+        /// escuadras (de 3 px con sombra) no se salen de unos pocos píxeles a cada lado de él.
+        /// </summary>
+        private bool TouchesSelectionEdge(Rectangle clip) {
+            int band = S(5) + 2;
+            return clip.IntersectsWith(Rectangle.Inflate(selection, band, band))
+                && !Rectangle.Inflate(selection, -band, -band).Contains(clip);
+        }
 
         /// <summary>Borde redondeado de la zona; fuera de la curva se vuelve a pintar la pantalla oscurecida.</summary>
         private void DrawSelectionFrame(Graphics g) {
@@ -1500,7 +1487,7 @@ namespace Trazo {
             if (hit != selected) {
                 Deselect();
                 selected = hit;
-                UpdateTextControls();
+                SelectedChanged();
                 InvalidateShape(hit);
             }
             if (!moving) StartMoving(e.Location);
@@ -1537,13 +1524,14 @@ namespace Trazo {
             moveApplied = new Point(tx, ty);
             movedSinceDown = true;
             InvalidateShape(selected, before);
+            UpdateShapeBar();
         }
 
         private void Deselect() {
             if (selected == null) return;
             InvalidateShape(selected);
             selected = null;
-            UpdateTextControls();
+            SelectedChanged();
         }
 
         /// <summary>Empieza a mover o redimensionar la zona: la barra se esconde hasta soltar.</summary>
@@ -1669,6 +1657,7 @@ namespace Trazo {
 
             if (shapeResize != Edge.None) {
                 EndShapeResize();
+                UpdateShapeBar();
                 return;
             }
 
@@ -1702,6 +1691,8 @@ namespace Trazo {
                 moving = false;
                 if (!movedSinceDown) undoStack.Pop();
             }
+            // Lo recién dibujado o lo que se acaba de soltar
+            UpdateShapeBar();
         }
 
         private void EnterEditing() {
@@ -1822,14 +1813,13 @@ namespace Trazo {
         }
 
         /// <summary>
-        /// Tiradores de la zona: escuadras en las esquinas (siguiendo su curva) y barras cortas en el centro de los lados,
-        /// finas y blancas sobre una sombra suave para que se vean también sobre fondos claros. Se acortan en zonas pequeñas.
+        /// Tiradores de la zona: escuadras en las esquinas (siguiendo su curva), finas y blancas sobre una sombra suave
+        /// para que se vean también sobre fondos claros. Se acortan en zonas pequeñas. Los lados se arrastran desde el borde.
         /// </summary>
         private void DrawSelectionHandles(Graphics g) {
             var r = new RectangleF(selection.X + 0.5f, selection.Y + 0.5f, selection.Width - 1, selection.Height - 1);
             float length = Math.Min(16 * scale, Math.Min(r.Width, r.Height) / 4);
             float radius = Math.Min(SelectionRadius, length / 2), d = radius * 2;
-            float cx = r.X + r.Width / 2, cy = r.Y + r.Height / 2;
 
             using var path = new GraphicsPath();
             void Corner(float x, float y, int sx, int sy, float startAngle) {
@@ -1843,15 +1833,6 @@ namespace Trazo {
             Corner(r.Right, r.Top, -1, 1, 0);
             Corner(r.Right, r.Bottom, -1, -1, 0);
             Corner(r.Left, r.Bottom, 1, -1, 180);
-            foreach ((PointF a, PointF b) in new[] {
-                (new PointF(cx - length / 2, r.Top), new PointF(cx + length / 2, r.Top)),
-                (new PointF(cx - length / 2, r.Bottom), new PointF(cx + length / 2, r.Bottom)),
-                (new PointF(r.Left, cy - length / 2), new PointF(r.Left, cy + length / 2)),
-                (new PointF(r.Right, cy - length / 2), new PointF(r.Right, cy + length / 2)),
-            }) {
-                path.StartFigure();
-                path.AddLine(a, b);
-            }
 
             g.SmoothingMode = SmoothingMode.AntiAlias;
             float width = 3 * scale;
@@ -1871,7 +1852,7 @@ namespace Trazo {
             switch (shape) {
                 case BoxShape box:
                     float stroke = box is PixelateShape ? 0 : box.Width;
-                    int gap = (int)Math.Ceiling(stroke / 2) + S(6);
+                    int gap = (int)Math.Ceiling(stroke / 2) + S(2);
                     return Rectangle.Inflate(box.Rect, gap, gap);
                 case TextShape text:
                     return Rectangle.Inflate(text.Bounds, S(2), S(2));
@@ -1887,33 +1868,91 @@ namespace Trazo {
         private static IEnumerable<(Point point, Edge edge)> FrameHandles(Shape shape, Rectangle frame) =>
             HandlePoints(frame).Where(h => shape is TextShape ? h.edge is Edge.Left or Edge.Right : IsCorner(h.edge));
 
+        /// <summary>
+        /// Tiradores que no se ven, en el centro de cada lado de las figuras: redimensionan solo ese lado. Los textos
+        /// no llevan, porque sus tiradores ya están en el centro de los lados.
+        /// </summary>
+        private static IEnumerable<(Point point, Edge edge)> SideHandles(Shape shape, Rectangle frame) =>
+            shape is TextShape ? Enumerable.Empty<(Point, Edge)>() : HandlePoints(frame).Where(h => !IsCorner(h.edge));
+
+        /// <summary>Sobre el tirador invisible de un lado: tan ancho como un tirador y más largo a lo largo del lado.</summary>
+        private bool OnSideHandle(Point p, Point handle, Edge edge) =>
+            edge is Edge.Left or Edge.Right ? Near(p, handle, HandleReach, S(12)) : Near(p, handle, S(12), HandleReach);
+
         private static bool IsCorner(Edge edge) => edge is (Edge.Left | Edge.Top) or (Edge.Right | Edge.Top) or (Edge.Right | Edge.Bottom) or (Edge.Left | Edge.Bottom);
 
         /// <summary>
-        /// Línea discontinua blanca con un halo oscuro, también discontinuo: se distingue igual sobre fondos claros,
-        /// oscuros o de color.
+        /// Línea discontinua blanca de 1 px con las esquinas curvas, como la zona, que avanza despacio
+        /// (<see cref="FrameDashOffset"/>). Debajo, el mismo patrón más ancho y casi transparente hace de sombra
+        /// suave: la separa de fondos claros sin dibujar un segundo borde.
         /// </summary>
         private void DrawSelectedFrame(Graphics g, Rectangle frame) {
-            g.SmoothingMode = SmoothingMode.None;
-            float dash = S(4), gap = S(3);
-            // El patrón va en múltiplos del grosor: el halo (3 px) lo divide para que sus trazos coincidan con los blancos
-            using var halo = new Pen(Color.FromArgb(110, 0, 0, 0), 3) { DashPattern = new[] { dash / 3, gap / 3 } };
-            using var line = new Pen(Color.White, 1) { DashPattern = new[] { dash, gap } };
-            var r = new Rectangle(frame.X, frame.Y, frame.Width - 1, frame.Height - 1);
-            g.DrawRectangle(halo, r);
-            g.DrawRectangle(line, r);
+            g.SmoothingMode = SmoothingMode.AntiAlias;
+            // Medio píxel hacia dentro: la línea de 1 px cae justo sobre los píxeles y no se emborrona
+            var r = new RectangleF(frame.X + 0.5f, frame.Y + 0.5f, frame.Width - 1, frame.Height - 1);
+            using GraphicsPath path = Ui.RoundedRect(r, S(4));
+            foreach ((float width, int alpha) in new[] { (4f, 28), (2.5f, 60) }) {
+                using Pen shadow = FrameDashPen(Color.FromArgb(alpha, 0, 0, 0), width);
+                g.DrawPath(shadow, path);
+            }
+            using Pen line = FrameDashPen(Color.White, 1);
+            g.DrawPath(line, path);
         }
 
-        /// <summary>Tiradores: cuadraditos blancos con borde gris oscuro, iguales en todos los elementos.</summary>
+        /// <summary>Lápiz del patrón del marco; GDI+ mide el patrón y su desplazamiento en múltiplos del grosor.</summary>
+        private Pen FrameDashPen(Color color, float width) => new(color, width) {
+            DashPattern = new[] { FrameDash / width, FrameGap / width },
+            DashOffset = FrameDashOffset / width,
+        };
+
+        private float FrameDash => S(4);
+        private float FrameGap => S(3);
+
+        // La línea del marco avanza despacio mientras hay algo seleccionado; solo se repinta el marco
+        private const float FrameDashSpeed = 8;   // píxeles por segundo, al 100 %
+        // Unos 15 pasos por segundo: a esta velocidad cada uno avanza medio píxel y se sigue viendo fluido
+        private readonly System.Windows.Forms.Timer frameDashTimer = new() { Interval = 66 };
+        private readonly System.Diagnostics.Stopwatch frameDashClock = System.Diagnostics.Stopwatch.StartNew();
+
+        /// <summary>Desplazamiento del patrón ahora mismo; negativo para que avance en el sentido de las agujas del reloj.</summary>
+        private float FrameDashOffset =>
+            -(float)(frameDashClock.Elapsed.TotalSeconds * FrameDashSpeed * scale % (FrameDash + FrameGap));
+
+        /// <summary>
+        /// En cada paso se repintan solo las cuatro franjas del marco, una a una: juntas, Windows pediría repintar
+        /// todo el rectángulo que abarcan (la figura entera). Sin marco que mover, el temporizador se para.
+        /// </summary>
+        private void AdvanceFrameDash() {
+            if (SelectedFrame(HandleTarget) is not Rectangle frame) {
+                frameDashTimer.Stop();
+                return;
+            }
+            int band = 3;   // la sombra más ancha sobresale 2 px de la línea
+            Rectangle o = Rectangle.Inflate(frame, band, band);
+            foreach (Rectangle strip in new[] {
+                new Rectangle(o.X, o.Y, o.Width, 2 * band), new Rectangle(o.X, o.Bottom - 2 * band, o.Width, 2 * band),
+                new Rectangle(o.X, o.Y + 2 * band, 2 * band, o.Height - 4 * band), new Rectangle(o.Right - 2 * band, o.Y + 2 * band, 2 * band, o.Height - 4 * band),
+            }) {
+                Invalidate(strip);
+                Update();
+            }
+        }
+
+        /// <summary>Tiradores: cuadraditos blancos con el canto redondeado y una sombra suave, iguales en todos los elementos.</summary>
         private void DrawHandleSquares(Graphics g, IEnumerable<Point> points) {
-            g.SmoothingMode = SmoothingMode.None;
-            int size = S(7);
+            g.SmoothingMode = SmoothingMode.AntiAlias;
+            float size = S(6), radius = 1.5f * scale;
             using var fill = new SolidBrush(Color.White);
-            using var edge = new Pen(Color.FromArgb(70, 70, 76), 1);
+            using var shadow = new SolidBrush(Color.FromArgb(45, 0, 0, 0));
             foreach (Point c in points) {
-                var square = new Rectangle(c.X - size / 2, c.Y - size / 2, size, size);
-                g.FillRectangle(fill, square);
-                g.DrawRectangle(edge, square);
+                var square = new RectangleF(c.X - size / 2, c.Y - size / 2, size, size);
+                // Dos capas cada vez más anchas: la sombra se difumina hacia fuera
+                for (int i = 2; i >= 1; i--) {
+                    using GraphicsPath halo = Ui.RoundedRect(RectangleF.Inflate(square, i, i), radius + i);
+                    g.FillPath(shadow, halo);
+                }
+                using GraphicsPath body = Ui.RoundedRect(square, radius);
+                g.FillPath(fill, body);
             }
         }
 
@@ -1924,6 +1963,8 @@ namespace Trazo {
         private void DrawShapeHandles(Graphics g, Shape? shape) {
             if (shape != null && SelectedFrame(shape) is Rectangle frame) {
                 DrawSelectedFrame(g, frame);
+                // Hay un marco a la vista: que siga avanzando (se para solo cuando deja de haberlo)
+                if (!frameDashTimer.Enabled) frameDashTimer.Start();
                 DrawHandleSquares(g, FrameHandles(shape, frame).Select(h => h.point));
             } else if (shape is SegmentShape segment) {
                 DrawHandleSquares(g, new[] { segment.Start, segment.End });
@@ -1932,18 +1973,26 @@ namespace Trazo {
             }
         }
 
-        private bool OnHandle(Point p, Point handle) {
-            int reach = HandleSize / 2 + 2;
-            return Math.Abs(p.X - handle.X) <= reach && Math.Abs(p.Y - handle.Y) <= reach;
-        }
+        private bool OnHandle(Point p, Point handle) => Near(p, handle, HandleReach, HandleReach);
+
+        /// <summary>Distancia al centro de un tirador dentro de la que se agarra.</summary>
+        private int HandleReach => HandleSize / 2 + 2;
+
+        private static bool Near(Point p, Point center, int reachX, int reachY) =>
+            Math.Abs(p.X - center.X) <= reachX && Math.Abs(p.Y - center.Y) <= reachY;
 
         /// <summary>
-        /// Lados del marco bajo el ratón: los de su tirador o, a lo largo del marco, el de ese lado (en los textos,
-        /// solo izquierdo y derecho). Sobre el propio elemento no cuenta, para poder seguir moviéndolo desde ahí.
+        /// Lados del marco bajo el ratón: los de su tirador, el del tirador invisible del centro de cada lado o, a lo
+        /// largo del marco, el de ese lado (en los textos, solo izquierdo y derecho). Por lo demás, sobre el propio
+        /// elemento no cuenta, para poder seguir moviéndolo desde ahí.
         /// </summary>
         private Edge FrameEdgeAt(Shape shape, Rectangle frame, Point p) {
             foreach ((Point point, Edge edge) in FrameHandles(shape, frame)) {
                 if (OnHandle(p, point)) return edge;
+            }
+            // El centro de cada lado redimensiona aunque caiga sobre el trazo del propio elemento
+            foreach ((Point point, Edge edge) in SideHandles(shape, frame)) {
+                if (OnSideHandle(p, point, edge)) return edge;
             }
             if (shape.HitTest(p)) return Edge.None;
 
@@ -2091,6 +2140,7 @@ namespace Trazo {
             }
             movedSinceDown = true;
             InvalidateShape(target, before);
+            UpdateShapeBar();
         }
 
         private void EndShapeResize() {
@@ -2150,6 +2200,7 @@ namespace Trazo {
             if (coalesce && undoStack.Count > depth) undoStack.Pop();
             nudgeShape = selected;
             nudgeUndoDepth = undoStack.Count;
+            UpdateShapeBar();
             return true;
         }
 
@@ -2252,6 +2303,7 @@ namespace Trazo {
                 Rectangle beforeEditing = editingText.Bounds;
                 apply(editingText);
                 InvalidateShape(editingText, beforeEditing);
+                UpdateShapeBar();
                 textEditor?.Focus();
                 return;
             }
@@ -2260,6 +2312,7 @@ namespace Trazo {
             Rectangle before = selected.Bounds;
             apply(selected);
             InvalidateShape(selected, before);
+            UpdateShapeBar();
         }
 
         private void PushUndo() => undoStack.Push(shapes.Select(s => s.Clone()).ToList());
@@ -2270,7 +2323,7 @@ namespace Trazo {
             shapes.Clear();
             shapes.AddRange(undoStack.Pop());
             selected = null;
-            UpdateTextControls();
+            SelectedChanged();
             Invalidate();
         }
 
@@ -2292,7 +2345,7 @@ namespace Trazo {
             shapes.Add(copy);
             Deselect();
             selected = copy;
-            UpdateTextControls();
+            SelectedChanged();
             InvalidateShape(copy);
         }
 
@@ -2302,7 +2355,7 @@ namespace Trazo {
             shapes.Remove(selected);
             InvalidateShape(selected);
             selected = null;
-            UpdateTextControls();
+            SelectedChanged();
         }
 
         // ───────────────────────────── Texto ─────────────────────────────
@@ -2328,6 +2381,7 @@ namespace Trazo {
                 shape.Text = textEditor.Text;
                 ResetCaret();
                 InvalidateShape(shape, before);
+                UpdateShapeBar();
             };
             textEditor.KeyDown += (_, e) => {
                 if (e.KeyCode == Keys.Enter && !e.Shift) {
@@ -2348,7 +2402,7 @@ namespace Trazo {
             textEditor.SelectionStart = textEditor.Text.Length;
             ResetCaret();
             caretTimer.Start();
-            UpdateTextControls();
+            SelectedChanged();
         }
 
         private void ResetCaret() {
@@ -2381,7 +2435,7 @@ namespace Trazo {
                 shape.Text = text;
                 shapes.Add(shape);
                 selected = shape;
-                UpdateTextControls();
+                SelectedChanged();
                 InvalidateShape(shape);
             }
         }
@@ -2402,7 +2456,7 @@ namespace Trazo {
             textEditor = null;
             ActiveControl = null;
             Focus();
-            UpdateTextControls();
+            SelectedChanged();
         }
 
         // ───────────────────────────── Acciones ─────────────────────────────
@@ -2590,9 +2644,7 @@ namespace Trazo {
                 if (ocrText != null) {
                     HideOcrPreview();
                 } else if (selected != null) {
-                    InvalidateShape(selected);
-                    selected = null;
-                    UpdateTextControls();
+                    Deselect();
                 } else {
                     Close();
                 }

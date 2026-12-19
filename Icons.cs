@@ -2,7 +2,7 @@ using System.Drawing.Drawing2D;
 
 namespace Trazo {
 
-    internal enum IconKind { Arrow, PathArrowStraight, PathArrowRounded, Line, Rectangle, Ellipse, Text, Pixelate, Picker, Undo, Ocr, Copy, Save, Close, Update, Help, Check, Pencil, Guides, AddSeparator }
+    internal enum IconKind { Arrow, PathArrowStraight, PathArrowRounded, Line, Rectangle, Ellipse, Text, Pixelate, Picker, Undo, Ocr, Copy, Save, Close, Update, Help, Check, Guides, AddSeparator, Duplicate, Delete }
 
     /// <summary>
     /// Iconos de la barra dibujados por código: nítidos a cualquier escala y sin archivos de recursos.
@@ -154,12 +154,6 @@ namespace Trazo {
                         g.DrawLine(pen, 18, 6, 6, 18);
                         break;
 
-                    case IconKind.Pencil:
-                        // Lápiz en diagonal: cuerpo con la punta abajo a la izquierda y la línea de la goma
-                        g.DrawPolygon(pen, new PointF[] { new(15, 5), new(19, 9), new(9, 19), new(5, 19), new(5, 15) });
-                        g.DrawLine(pen, 12.5f, 7.5f, 16.5f, 11.5f);
-                        break;
-
                     case IconKind.Guides:
                         // Imán en herradura (los elementos se "pegan" a las guías), con los polos marcados
                         using (var magnet = new GraphicsPath()) {
@@ -184,6 +178,19 @@ namespace Trazo {
                         g.DrawRectangle(pen, 16, 12.5f, 5, 7);
                         g.DrawLine(pen, 12, 2.5f, 12, 7.5f);
                         g.DrawLine(pen, 9.5f, 5, 14.5f, 5);
+                        break;
+
+                    case IconKind.Duplicate:
+                        // Dos hojas: la de delante tapa la esquina de la de detrás
+                        g.DrawLines(pen, new PointF[] { new(14, 4.5f), new(4.5f, 4.5f), new(4.5f, 14) });
+                        g.DrawRectangle(pen, 8.5f, 8.5f, 11, 11);
+                        break;
+
+                    case IconKind.Delete:
+                        // Papelera: tapa con asa y cubo que se estrecha hacia abajo
+                        g.DrawLine(pen, 4, 7, 20, 7);
+                        g.DrawLines(pen, new PointF[] { new(9.5f, 7), new(9.5f, 4.5f), new(14.5f, 4.5f), new(14.5f, 7) });
+                        g.DrawLines(pen, new PointF[] { new(6.5f, 7), new(7.5f, 19.5f), new(16.5f, 19.5f), new(17.5f, 7) });
                         break;
 
                     case IconKind.Check:

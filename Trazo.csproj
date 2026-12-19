@@ -17,15 +17,15 @@
     <PlatformTarget>AnyCPU</PlatformTarget>
     <Prefer32Bit>false</Prefer32Bit>
 
-    <Version>1.6.0</Version>
+    <Version>1.6.1</Version>
     <Product>Trazo</Product>
     <Company>Antidecn</Company>
     <Copyright>© 2026 Antidecn. Todos los derechos reservados.</Copyright>
     <Description>Capturas de pantalla con anotaciones, cuentagotas y OCR</Description>
     <SatelliteResourceLanguages>es</SatelliteResourceLanguages>
 
-    <!-- El instalador es un proyecto aparte -->
-    <DefaultItemExcludes>$(DefaultItemExcludes);installer\**</DefaultItemExcludes>
+    <!-- El instalador es un proyecto aparte; assets solo tiene recursos (los que usa la app se incluyen abajo) y herramientas locales -->
+    <DefaultItemExcludes>$(DefaultItemExcludes);installer\**;assets\**</DefaultItemExcludes>
   </PropertyGroup>
 
   <PropertyGroup Condition="'$(Configuration)' == 'Release'">

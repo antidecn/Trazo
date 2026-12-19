@@ -11,7 +11,6 @@ namespace Trazo {
         /// <summary>La barra por defecto: todos los botones que existen, en su orden.</summary>
         private static readonly string[] DefaultVisible = {
             "Rectangle", "Ellipse", "Arrows", "Line", "Highlighter", "Text", Separator,
-            "Stroke", "Fill", "Width", Separator,
             "Pixelate", "Picker", "Ocr", Separator,
             "Copy", "Save", "Undo", "Close",
         };
