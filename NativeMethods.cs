@@ -12,6 +12,27 @@ namespace Trazo {
         [return: MarshalAs(UnmanagedType.Bool)]
         public static extern bool UnregisterHotKey(IntPtr hWnd, int id);
 
+        [DllImport("user32.dll")]
+        public static extern IntPtr GetForegroundWindow();
+
+        /// <summary>Estructura INPUT de Windows con su variante de ratón, la más grande.</summary>
+        [StructLayout(LayoutKind.Sequential)]
+        private struct MouseInput {
+            public IntPtr Type;   // en 64 bits ocupa 8 bytes por la alineación
+            public int X, Y;
+            public uint Data, Flags, Time;
+            public IntPtr ExtraInfo;
+        }
+
+        [DllImport("user32.dll", SetLastError = true)]
+        private static extern uint SendInput(uint count, MouseInput[] inputs, int size);
+
+        /// <summary>
+        /// Movimiento de ratón de cero píxeles: no hace nada, pero Windows solo deja ponerse delante
+        /// al programa que ha tenido la última entrada.
+        /// </summary>
+        public static void SendEmptyInput() => SendInput(1, new MouseInput[1], Marshal.SizeOf<MouseInput>());
+
         [DllImport("kernel32.dll")]
         public static extern IntPtr GetCurrentProcess();
 

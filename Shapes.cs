@@ -10,7 +10,9 @@ namespace Trazo {
     internal abstract class Shape {
 
         /// <summary>Distancia en píxeles a la que se considera que el ratón está "sobre" un trazo.</summary>
-        protected const float HitTolerance = 7;
+        private const float HitTolerance = 7;
+        /// <summary>La misma distancia para arrastrar lo ya seleccionado: más holgada, porque no hay duda de a qué se apunta.</summary>
+        private const float GrabTolerance = 14;
 
         public Color Stroke { get; set; } = Color.Red;
         public Color? Fill { get; set; }
@@ -18,7 +20,10 @@ namespace Trazo {
 
         public abstract void Draw(Graphics g);
         public abstract Rectangle Bounds { get; }
-        public abstract bool HitTest(Point p);
+        public bool HitTest(Point p) => HitTest(p, HitTolerance);
+        /// <summary>Si, estando seleccionado, se puede arrastrar desde ese punto.</summary>
+        public virtual bool CanGrab(Point p) => HitTest(p, GrabTolerance);
+        protected abstract bool HitTest(Point p, float tolerance);
         public abstract void Offset(int dx, int dy);
 
         /// <summary>Se ha quedado tan pequeño (al dibujarlo o al redimensionarlo) que no se conserva.</summary>
@@ -30,8 +35,8 @@ namespace Trazo {
         public Shape Clone() => (Shape)MemberwiseClone();
 
         /// <summary>Si el punto cae sobre el trazo de <paramref name="path"/> (de ese grosor), con margen para acertar con el ratón.</summary>
-        protected static bool OnOutline(GraphicsPath path, Point p, float strokeWidth) {
-            using var pen = new Pen(Color.Black, strokeWidth + HitTolerance * 2);
+        protected static bool OnOutline(GraphicsPath path, Point p, float strokeWidth, float tolerance) {
+            using var pen = new Pen(Color.Black, strokeWidth + tolerance * 2);
             return path.IsOutlineVisible(p, pen);
         }
 
@@ -108,13 +113,18 @@ namespace Trazo {
             g.DrawPath(pen, path);
         }
 
-        public override bool HitTest(Point p) {
+        protected override bool HitTest(Point p, float tolerance) {
             Rectangle r = Rect;
             if (r.Width < 1 || r.Height < 1) return false;
             using var path = new GraphicsPath();
             AddToPath(path, r);
-            return Fill != null && path.IsVisible(p) || OnOutline(path, p, Width);
+            return Fill != null && path.IsVisible(p) || OnOutline(path, p, Width, tolerance);
         }
+
+        /// <summary>También desde dentro, aunque no tenga relleno.</summary>
+        public override bool CanGrab(Point p) => Contains(p) || base.CanGrab(p);
+
+        public bool Contains(Point p) => Rect.Contains(p);
     }
 
     internal sealed class RectangleShape : BoxShape {
@@ -132,10 +142,10 @@ namespace Trazo {
 
         public override bool TooSmall => MathUtil.Distance(Start, End) < 5;
 
-        public override bool HitTest(Point p) {
+        protected override bool HitTest(Point p, float tolerance) {
             using var path = new GraphicsPath();
             path.AddLine(Start, End);
-            return OnOutline(path, p, Width);
+            return OnOutline(path, p, Width, tolerance);
         }
     }
 
@@ -227,9 +237,9 @@ namespace Trazo {
             }
         }
 
-        public override bool HitTest(Point p) {
+        protected override bool HitTest(Point p, float tolerance) {
             using GraphicsPath path = CreateLine();
-            return OnOutline(path, p, Thickness);
+            return OnOutline(path, p, Thickness, tolerance);
         }
 
         public override void Draw(Graphics g) {
@@ -402,9 +412,9 @@ namespace Trazo {
             }
         }
 
-        public override bool HitTest(Point p) {
+        protected override bool HitTest(Point p, float tolerance) {
             using GraphicsPath path = BuildPath(0);
-            return path.PointCount >= 2 && OnOutline(path, p, Width);
+            return path.PointCount >= 2 && OnOutline(path, p, Width, tolerance);
         }
 
         public override void Draw(Graphics g) {
@@ -783,7 +793,7 @@ namespace Trazo {
             g.Restore(state);
         }
 
-        public override bool HitTest(Point p) => Rect.Contains(p);
+        protected override bool HitTest(Point p, float tolerance) => Rect.Contains(p);
     }
 
     internal sealed class TextShape : Shape {
@@ -941,6 +951,6 @@ namespace Trazo {
             }
         }
 
-        public override bool HitTest(Point p) => Bounds.Contains(p);
+        protected override bool HitTest(Point p, float tolerance) => Bounds.Contains(p);
     }
 }

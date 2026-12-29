@@ -70,6 +70,9 @@ namespace Trazo {
                     $"El atajo {name} lo está usando otra aplicación. Haz clic aquí para elegir otro.", ToolTipIcon.Warning);
             }
 
+            // Con el atajo ya registrado: si se pulsa mientras tanto, la captura se abre al terminar
+            CaptureOverlay.WarmUp(settings);
+
             // Lo usado al arrancar (cargar WinForms, crear el icono…) ya no hace falta en reposo
             var startupTrim = new System.Windows.Forms.Timer { Interval = 3000 };
             startupTrim.Tick += (_, _) => {

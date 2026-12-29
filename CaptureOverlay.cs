@@ -201,7 +201,7 @@ namespace Trazo {
         protected override void OnShown(EventArgs e) {
             base.OnShown(e);
             Bounds = virtualBounds;
-            Activate();
+            TakeFocus();
             UpdateHint();
             FadeIn();
         }
@@ -1349,8 +1349,8 @@ namespace Trazo {
                 return;
             }
 
-            // Solo el elemento seleccionado (con doble clic) se arrastra; en el resto se dibuja encima
-            if (selected != null && selected.HitTest(e.Location)) {
+            // Solo el elemento seleccionado se arrastra, también desde dentro; en el resto se dibuja encima
+            if (selected != null && selected.CanGrab(e.Location)) {
                 StartMoving(e.Location);
                 return;
             }
@@ -1462,7 +1462,7 @@ namespace Trazo {
             if (phase != Phase.Editing || textEditor != null || e.Button != MouseButtons.Left) return;
             if (tool == Tool.Picker || resizing != Edge.None || movingSelection || shapeResize != Edge.None) return;
 
-            Shape? hit = HitTest(e.Location);
+            Shape? hit = HitTest(e.Location) ?? BoxAround(e.Location);
             if (hit == null) return;
 
             // El segundo clic ya empezó a dibujar una figura: se descarta
@@ -1615,7 +1615,7 @@ namespace Trazo {
                 Cursor = overMove ? Cursors.SizeAll
                     : handle != Edge.None ? ShapeHandleCursor(handle)
                     : edge != Edge.None ? EdgeCursor(edge)
-                    : tool != Tool.Picker && selected != null && selected.HitTest(e.Location) ? Cursors.SizeAll
+                    : tool != Tool.Picker && selected != null && selected.CanGrab(e.Location) ? Cursors.SizeAll
                     : ToolCursor;
             } else {
                 Edge handle = ShapeHandleAt(e.Location);
@@ -1984,9 +1984,13 @@ namespace Trazo {
         /// <summary>
         /// Lados del marco bajo el ratón: los de su tirador, el del tirador invisible del centro de cada lado o, a lo
         /// largo del marco, el de ese lado (en los textos, solo izquierdo y derecho). Por lo demás, sobre el propio
-        /// elemento no cuenta, para poder seguir moviéndolo desde ahí.
+        /// elemento no cuenta, para poder seguir moviéndolo desde ahí. El centro siempre queda libre para moverlo:
+        /// en los elementos pequeños los tiradores lo taparían entero.
         /// </summary>
         private Edge FrameEdgeAt(Shape shape, Rectangle frame, Point p) {
+            var center = Rectangle.Inflate(frame, -Math.Min(HandleReach, frame.Width / 4), -Math.Min(HandleReach, frame.Height / 4));
+            if (center.Contains(p)) return Edge.None;
+
             foreach ((Point point, Edge edge) in FrameHandles(shape, frame)) {
                 if (OnHandle(p, point)) return edge;
             }
@@ -2269,6 +2273,9 @@ namespace Trazo {
 
         /// <summary>El elemento de más arriba bajo el punto.</summary>
         private Shape? HitTest(Point p) => PaintOrder(shapes).Reverse().FirstOrDefault(s => s.HitTest(p));
+
+        /// <summary>La figura de más arriba que tiene el punto dentro, aunque no lleve relleno.</summary>
+        private Shape? BoxAround(Point p) => shapes.OfType<BoxShape>().LastOrDefault(s => s.Contains(p));
 
         /// <summary>
         /// Orden en que se pintan los elementos: los subrayados primero, debajo de todo (como la tinta sobre el papel,
