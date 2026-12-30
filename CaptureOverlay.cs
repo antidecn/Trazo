@@ -1868,17 +1868,6 @@ namespace Trazo {
         private static IEnumerable<(Point point, Edge edge)> FrameHandles(Shape shape, Rectangle frame) =>
             HandlePoints(frame).Where(h => shape is TextShape ? h.edge is Edge.Left or Edge.Right : IsCorner(h.edge));
 
-        /// <summary>
-        /// Tiradores que no se ven, en el centro de cada lado de las figuras: redimensionan solo ese lado. Los textos
-        /// no llevan, porque sus tiradores ya están en el centro de los lados.
-        /// </summary>
-        private static IEnumerable<(Point point, Edge edge)> SideHandles(Shape shape, Rectangle frame) =>
-            shape is TextShape ? Enumerable.Empty<(Point, Edge)>() : HandlePoints(frame).Where(h => !IsCorner(h.edge));
-
-        /// <summary>Sobre el tirador invisible de un lado: tan ancho como un tirador y más largo a lo largo del lado.</summary>
-        private bool OnSideHandle(Point p, Point handle, Edge edge) =>
-            edge is Edge.Left or Edge.Right ? Near(p, handle, HandleReach, S(12)) : Near(p, handle, S(12), HandleReach);
-
         private static bool IsCorner(Edge edge) => edge is (Edge.Left | Edge.Top) or (Edge.Right | Edge.Top) or (Edge.Right | Edge.Bottom) or (Edge.Left | Edge.Bottom);
 
         /// <summary>
@@ -1982,31 +1971,39 @@ namespace Trazo {
             Math.Abs(p.X - center.X) <= reachX && Math.Abs(p.Y - center.Y) <= reachY;
 
         /// <summary>
-        /// Lados del marco bajo el ratón: los de su tirador, el del tirador invisible del centro de cada lado o, a lo
-        /// largo del marco, el de ese lado (en los textos, solo izquierdo y derecho). Por lo demás, sobre el propio
-        /// elemento no cuenta, para poder seguir moviéndolo desde ahí. El centro siempre queda libre para moverlo:
-        /// en los elementos pequeños los tiradores lo taparían entero.
+        /// Distancia al marco de una figura, por dentro y por fuera, dentro de la que se redimensiona. Más amplia que la
+        /// de la zona: el lado entero responde, también sobre el trazo, sin tener que buscar un punto concreto.
+        /// </summary>
+        private int FrameReach => S(8);
+
+        /// <summary>
+        /// Lados del marco bajo el ratón. En las figuras, a lo largo de todo el marco (cerca de una esquina, sus dos
+        /// lados); en los textos, solo izquierdo y derecho, y sin contar la propia caja, para poder moverlos desde ahí.
+        /// El centro siempre queda libre para mover el elemento: en los pequeños, los lados lo taparían entero.
         /// </summary>
         private Edge FrameEdgeAt(Shape shape, Rectangle frame, Point p) {
-            var center = Rectangle.Inflate(frame, -Math.Min(HandleReach, frame.Width / 4), -Math.Min(HandleReach, frame.Height / 4));
+            bool text = shape is TextShape;
+            int reach = text ? HandleReach : FrameReach;
+            var center = Rectangle.Inflate(frame, -Math.Min(reach, frame.Width / 4), -Math.Min(reach, frame.Height / 4));
             if (center.Contains(p)) return Edge.None;
+            if (!text) return SidesNear(frame, p, reach);
 
             foreach ((Point point, Edge edge) in FrameHandles(shape, frame)) {
                 if (OnHandle(p, point)) return edge;
             }
-            // El centro de cada lado redimensiona aunque caiga sobre el trazo del propio elemento
-            foreach ((Point point, Edge edge) in SideHandles(shape, frame)) {
-                if (OnSideHandle(p, point, edge)) return edge;
-            }
-            if (shape.HitTest(p)) return Edge.None;
+            return shape.HitTest(p) ? Edge.None : SidesNear(frame, p, EdgeTolerance) & (Edge.Left | Edge.Right);
+        }
 
-            int tol = EdgeTolerance;
-            if (!Rectangle.Inflate(frame, tol, tol).Contains(p)) return Edge.None;
-            int dl = Math.Abs(p.X - frame.Left), dr = Math.Abs(p.X - (frame.Right - 1));
-            int dt = Math.Abs(p.Y - frame.Top), db = Math.Abs(p.Y - (frame.Bottom - 1));
-            if (Math.Min(dl, dr) <= tol) return dl <= dr ? Edge.Left : Edge.Right;
-            if (Math.Min(dt, db) <= tol && shape is not TextShape) return dt <= db ? Edge.Top : Edge.Bottom;
-            return Edge.None;
+        /// <summary>Lados del rectángulo a esa distancia o menos del punto: ninguno, uno o, en las esquinas, dos.</summary>
+        private static Edge SidesNear(Rectangle r, Point p, int reach) {
+            if (!Rectangle.Inflate(r, reach, reach).Contains(p)) return Edge.None;
+
+            Edge result = Edge.None;
+            int dl = Math.Abs(p.X - r.Left), dr = Math.Abs(p.X - (r.Right - 1));
+            int dt = Math.Abs(p.Y - r.Top), db = Math.Abs(p.Y - (r.Bottom - 1));
+            if (Math.Min(dl, dr) <= reach) result |= dl <= dr ? Edge.Left : Edge.Right;
+            if (Math.Min(dt, db) <= reach) result |= dt <= db ? Edge.Top : Edge.Bottom;
+            return result;
         }
 
         /// <summary>Lados de la zona bajo el ratón: en los tiradores o a lo largo del borde.</summary>
@@ -2017,17 +2014,7 @@ namespace Trazo {
                 if (OnHandle(p, point)) return edge;
             }
 
-            int tol = EdgeTolerance;
-            Rectangle outer = selection;
-            outer.Inflate(tol, tol);
-            if (!outer.Contains(p)) return Edge.None;
-
-            Edge result = Edge.None;
-            int dl = Math.Abs(p.X - selection.Left), dr = Math.Abs(p.X - (selection.Right - 1));
-            int dt = Math.Abs(p.Y - selection.Top), db = Math.Abs(p.Y - (selection.Bottom - 1));
-            if (Math.Min(dl, dr) <= tol) result |= dl <= dr ? Edge.Left : Edge.Right;
-            if (Math.Min(dt, db) <= tol) result |= dt <= db ? Edge.Top : Edge.Bottom;
-            return result;
+            return SidesNear(selection, p, EdgeTolerance);
         }
 
         // ───────────────────────────── Redimensionar elementos ─────────────────────────────

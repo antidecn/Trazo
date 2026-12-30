@@ -124,13 +124,19 @@ namespace Trazo {
             shapeBar.Visible = true;
         }
 
-        /// <summary>Encima del elemento y centrada en él; debajo si no cabe arriba. Nunca sale de la pantalla.</summary>
+        /// <summary>
+        /// Encima del elemento y centrada en él; debajo si no cabe arriba y, si tampoco, por dentro. Nunca sale de la
+        /// pantalla ni tapa la franja del marco desde la que se redimensiona.
+        /// </summary>
         private Rectangle ShapeBarBounds(Rectangle anchor, Size size) {
             Rectangle area = ScreenAreaFor(selection);
-            int gap = S(6);
+            int gap = FrameReach + S(2);
             int y = anchor.Top - gap - size.Height;
             shapeBarBelow = y < area.Top;
-            if (shapeBarBelow) y = Math.Min(anchor.Bottom + gap, area.Bottom - size.Height);
+            if (shapeBarBelow) {
+                y = anchor.Bottom + gap;
+                if (y + size.Height > area.Bottom) y = Math.Min(anchor.Bottom - gap, area.Bottom) - size.Height;
+            }
             int x = MathUtil.Clamp(anchor.X + (anchor.Width - size.Width) / 2, area.Left, area.Right - size.Width);
             return new Rectangle(new Point(x, y), size);
         }
