@@ -30,7 +30,7 @@ namespace Trazo {
         private readonly Font headerFont;
 
         // Buscador: filtra las filas por su descripción, sus teclas o su sección (sin distinguir mayúsculas ni tildes)
-        private readonly TextBox searchBox;
+        private readonly SearchBox searchBox;
         private Rectangle searchFrame;
         private string[] query = Array.Empty<string>();
 
@@ -86,18 +86,17 @@ namespace Trazo {
 
             float s = DeviceDpi / 96f;
             textFont = Keep(UiFont.Text(9.5f * 96f / 72f * s, GraphicsUnit.Pixel));
-            titleFont = Keep(UiFont.Title(10f * 96f / 72f * s, GraphicsUnit.Pixel));
+            titleFont = Keep(UiFont.Title(11f * 96f / 72f * s, GraphicsUnit.Pixel));
             keys = new KeyCaps(Keep(UiFont.Text(8.5f * 96f / 72f * s, GraphicsUnit.Pixel)), s);
-            headerFont = Keep(UiFont.Title(14f * 96f / 72f * s, GraphicsUnit.Pixel));
+            headerFont = Keep(UiFont.Title(15f * 96f / 72f * s, GraphicsUnit.Pixel));
 
-            searchBox = new TextBox {
+            searchBox = new SearchBox {
                 BorderStyle = BorderStyle.None,
                 BackColor = SettingsForm.Surface,
                 ForeColor = SettingsForm.TextColor,
                 Font = textFont,
+                AutoSize = false,
             };
-            searchBox.HandleCreated += (_, _) =>
-                NativeMethods.SendMessage(searchBox.Handle, NativeMethods.EM_SETCUEBANNER, (IntPtr)1, "Buscar un atajo, por ejemplo «deshacer»");
             searchBox.TextChanged += (_, _) => {
                 query = Normalize(searchBox.Text).Split(new[] { ' ' }, StringSplitOptions.RemoveEmptyEntries);
                 Invalidate();
@@ -108,7 +107,8 @@ namespace Trazo {
 
             // El tamaño es el de todos los atajos: al buscar, la ventana no cambia de tamaño
             ClientSize = LayoutContent(null);
-            int boxHeight = searchBox.PreferredHeight;
+            // Con la altura de GDI, que es quien pinta el texto: la que propone el cuadro recorta la parte baja de Onest
+            int boxHeight = TextRenderer.MeasureText(" ", textFont).Height;
             searchBox.SetBounds(searchFrame.X + Px(10), searchFrame.Y + (searchFrame.Height - boxHeight) / 2, searchFrame.Width - Px(20), boxHeight);
         }
 
@@ -167,7 +167,7 @@ namespace Trazo {
 
             if (g != null) {
                 g.SmoothingMode = SmoothingMode.AntiAlias;
-                TextRenderer.DrawText(g, "Atajos de teclado", headerFont, new Point(pad - Px(2), y0), SettingsForm.TextColor, TextFormatFlags.NoPadding);
+                TextRenderer.DrawText(g, "Atajos de teclado", headerFont, new Point(pad, y0), SettingsForm.TextColor, TextFormatFlags.NoPadding);
             }
             y0 += TextRenderer.MeasureText("Atajos de teclado", headerFont).Height + Px(14);
 
@@ -200,7 +200,7 @@ namespace Trazo {
                     Row[] rows = section.Rows.Where(r => Matches(section, r)).ToArray();
                     if (rows.Length == 0) continue;
                     anyShown = true;
-                    if (g != null) TextRenderer.DrawText(g, section.Title.ToUpperInvariant(), titleFont, new Point(x, y), SettingsForm.SubText, TextFormatFlags.NoPadding);
+                    if (g != null) TextRenderer.DrawText(g, section.Title, titleFont, new Point(x, y), SettingsForm.TextColor, TextFormatFlags.NoPadding);
                     y += TextRenderer.MeasureText(section.Title, titleFont).Height + Px(6);
 
                     foreach (Row row in rows) {
@@ -223,6 +223,25 @@ namespace Trazo {
                 TextRenderer.DrawText(g, $"Ningún atajo coincide con «{searchBox.Text.Trim()}».", textFont, new Point(pad, y0), SettingsForm.SubText, TextFormatFlags.NoPadding);
             }
             return new Size(pad + contentWidth + pad, bottom - Px(18) + pad);
+        }
+
+        /// <summary>Cuadro con una pista mientras está vacío. La de Windows es de un gris que no se lee sobre el fondo oscuro.</summary>
+        private sealed class SearchBox : TextBox {
+
+            private const int WM_PAINT = 0x000F;
+
+            protected override void WndProc(ref Message m) {
+                base.WndProc(ref m);
+                if (m.Msg != WM_PAINT || TextLength > 0) return;
+                using Graphics g = Graphics.FromHwnd(Handle);
+                TextRenderer.DrawText(g, "Buscar un atajo, por ejemplo «deshacer»", Font, Point.Empty, SettingsForm.SubText, TextFormatFlags.NoPadding);
+            }
+
+            protected override void OnTextChanged(EventArgs e) {
+                base.OnTextChanged(e);
+                // Al vaciarlo vuelve la pista
+                Invalidate();
+            }
         }
     }
 }

@@ -177,7 +177,7 @@ namespace Trazo {
             captionFont?.Dispose();
             captionFont = UiFont.Title(12f * scale, GraphicsUnit.Pixel);
             hexFont?.Dispose();
-            hexBox.Font = hexFont = UiFont.Text(14f * scale, GraphicsUnit.Pixel);
+            hexBox.Font = hexFont = UiFont.Data(14f * scale, GraphicsUnit.Pixel);
             buttonFont?.Dispose();
             okButton.Font = cancelButton.Font = buttonFont = UiFont.Text(12f * scale, GraphicsUnit.Pixel);
 
@@ -227,8 +227,9 @@ namespace Trazo {
             int buttonH = S(32);
             okButton.Size = new Size(Math.Max(okButton.Width, S(92)), buttonH);
             cancelButton.Size = new Size(Math.Max(cancelButton.Width, S(92)), buttonH);
-            okButton.Location = new Point(pad + contentWidth - okButton.Width, y);
-            cancelButton.Location = new Point(okButton.Left - S(8) - cancelButton.Width, y);
+            // En el mismo orden que en el resto de ventanas
+            cancelButton.Location = new Point(pad + contentWidth - cancelButton.Width, y);
+            okButton.Location = new Point(cancelButton.Left - S(8) - okButton.Width, y);
 
             ClientSize = new Size(pad * 2 + contentWidth, y + buttonH + pad);
             svBitmapHue = -1;

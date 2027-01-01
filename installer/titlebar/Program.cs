@@ -11,7 +11,7 @@ namespace TrazoTitleBar {
     /// <summary>
     /// Pone la barra de título del asistente del instalador como la de la configuración de Trazo: oscura, sin icono
     /// ni título y solo con el botón de cerrar; en la barra de tareas, el isotipo de Trazo. Además deja la tipografía
-    /// de Trazo (JetBrains Mono) disponible mientras dura el asistente, para que sus textos la usen.
+    /// de Trazo (Onest) disponible mientras dura el asistente, para que sus textos la usen.
     ///
     /// Windows Installer no deja cambiar la barra de título de sus diálogos, pero Windows sí permite cambiar sus
     /// colores desde otro proceso (DwmSetWindowAttribute).
@@ -76,12 +76,12 @@ namespace TrazoTitleBar {
             // Tipografía e isotipo, junto a esta copia. La fuente se registra antes de avisar de que está listo:
             // así la primera pantalla ya la usa
             string folder = Path.GetDirectoryName(Process.GetCurrentProcess().MainModule!.FileName)!;
+            iconPath = Extract(IsTaskbarLight() ? "TrazoTrayBlack.ico" : "TrazoTray.ico", folder, installer);
             var fonts = new List<string>();
-            foreach (string font in new[] { "JetBrainsMono-Regular.ttf", "JetBrainsMono-SemiBold.ttf" }) {
+            foreach (string font in new[] { "Onest-Regular.ttf", "Onest-Medium.ttf" }) {
                 string path = Extract(font, folder, installer);
                 if (path.Length > 0 && AddFontResourceEx(path, 0, IntPtr.Zero) > 0) fonts.Add(path);
             }
-            iconPath = Extract(IsTaskbarLight() ? "TrazoTrayBlack.ico" : "TrazoTray.ico", folder, installer);
 
             callback = OnWinEvent;
             IntPtr hook = SetWinEventHook(EVENT_OBJECT_CREATE, EVENT_OBJECT_SHOW, IntPtr.Zero, callback, 0, 0,
@@ -104,9 +104,9 @@ namespace TrazoTitleBar {
                 }
             }
             if (hook != IntPtr.Zero) UnhookWinEvent(hook);
-            CloseHandle(process);
             // La tipografía solo estaba disponible mientras duraba el asistente
             foreach (string font in fonts) RemoveFontResourceEx(font, 0, IntPtr.Zero);
+            CloseHandle(process);
             return 0;
         }
 
@@ -237,6 +237,8 @@ namespace TrazoTitleBar {
             [MarshalAs(UnmanagedType.ByValTStr, SizeConst = 260)] public string szExeFile;
         }
 
+        [DllImport("gdi32.dll", CharSet = CharSet.Unicode)] private static extern int AddFontResourceEx(string path, uint flags, IntPtr reserved);
+        [DllImport("gdi32.dll", CharSet = CharSet.Unicode)] private static extern bool RemoveFontResourceEx(string path, uint flags, IntPtr reserved);
         [DllImport("dwmapi.dll")] private static extern int DwmSetWindowAttribute(IntPtr hwnd, int attribute, ref int value, int size);
         [DllImport("user32.dll")] private static extern IntPtr SetWinEventHook(uint min, uint max, IntPtr module, WinEventProc proc, uint pid, uint thread, uint flags);
         [DllImport("user32.dll")] private static extern bool UnhookWinEvent(IntPtr hook);
@@ -251,8 +253,6 @@ namespace TrazoTitleBar {
         [DllImport("user32.dll")] private static extern int SetWindowLong(IntPtr hwnd, int index, int value);
         [DllImport("user32.dll")] private static extern bool SetWindowPos(IntPtr hwnd, IntPtr after, int x, int y, int cx, int cy, uint flags);
         [DllImport("uxtheme.dll")] private static extern int SetWindowThemeAttribute(IntPtr hwnd, int attribute, ref WTA_OPTIONS options, uint size);
-        [DllImport("gdi32.dll", CharSet = CharSet.Unicode)] private static extern int AddFontResourceEx(string path, uint flags, IntPtr reserved);
-        [DllImport("gdi32.dll", CharSet = CharSet.Unicode)] private static extern bool RemoveFontResourceEx(string path, uint flags, IntPtr reserved);
         [DllImport("user32.dll")] private static extern uint MsgWaitForMultipleObjects(uint count, IntPtr[] handles, bool waitAll, uint milliseconds, uint wakeMask);
         [DllImport("user32.dll")] private static extern bool PeekMessage(out MSG msg, IntPtr hwnd, uint min, uint max, uint remove);
         [DllImport("user32.dll")] private static extern bool TranslateMessage(ref MSG msg);

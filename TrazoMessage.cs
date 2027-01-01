@@ -44,7 +44,8 @@ namespace Trazo {
             var logo = new PictureBox {
                 Image = logoImage,
                 Size = logoImage.Size,
-                Margin = new Padding(0, 0, 0, LogicalToDeviceUnits(14)),
+                // Alineado con el texto: las etiquetas de Windows dejan ese hueco antes de la primera letra
+                Margin = new Padding(LogicalToDeviceUnits(3), 0, 0, LogicalToDeviceUnits(14)),
             };
 
             int textWidth = LogicalToDeviceUnits(380);

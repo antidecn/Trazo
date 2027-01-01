@@ -5,7 +5,8 @@ namespace Trazo {
     /// <summary>
     /// Teclas dibujadas como teclas: gris oscuro, borde fino y una sombra debajo. Las usan la ventana de atajos y el
     /// recordatorio de la captura, para que se vean iguales. En el texto de las teclas, "+" une las que se pulsan a la
-    /// vez y "|" separa alternativas ("Ctrl+C|Intro").
+    /// vez y "|" separa alternativas ("Ctrl+C|Intro"). Los gestos del ratón ("Doble clic") no son teclas: llevan un ratón con
+    /// el botón que se pulsa encendido y su nombre.
     /// </summary>
     internal sealed class KeyCaps {
 
@@ -20,14 +21,22 @@ namespace Trazo {
         private int Px(float logical) => (int)Math.Round(logical * scale);
 
         public int Height => Px(22);
-        private int Pad => Px(7);
-        private int Gap => Px(4);
+        private int Pad => Px(10);
+        private int Gap => Px(7);
+        private int MouseSize => Px(18);
+        private int MouseGap => Px(4);
 
         private static IEnumerable<string[]> Alternatives(string keys) => keys.Split('|').Select(a => a.Split('+'));
 
-        private int Measure(string text) => TextRenderer.MeasureText(text, font, Size.Empty, TextFormatFlags.NoPadding).Width;
+        private int Measure(string text) {
+            // Sin un lienzo, MeasureText añade un margen aunque se le pida NoPadding
+            using Graphics screen = Graphics.FromHwnd(IntPtr.Zero);
+            return TextRenderer.MeasureText(screen, text, font, Size.Empty, TextFormatFlags.NoPadding).Width;
+        }
 
-        private int KeyWidth(string key) => Math.Max(Height, Measure(key) + Pad * 2);
+        private static bool IsMouseGesture(string key) => key.IndexOf("clic", StringComparison.OrdinalIgnoreCase) >= 0;
+
+        private int KeyWidth(string key) => IsMouseGesture(key) ? MouseSize + MouseGap + Measure(key) : Math.Max(Height, Measure(key) + Pad * 2);
 
         /// <summary>Lo que ocupan a lo ancho todas las teclas, con sus "+" y sus "o".</summary>
         public int Width(string keys) {
@@ -53,12 +62,24 @@ namespace Trazo {
                 for (int i = 0; i < alternative.Length; i++) {
                     if (i > 0) x = DrawSeparator(g, "+", x, y);
                     var cap = new Rectangle(x, y, KeyWidth(alternative[i]), Height);
-                    DrawCap(g, cap);
-                    TextRenderer.DrawText(g, alternative[i], font, cap, SettingsForm.TextColor,
-                        TextFormatFlags.HorizontalCenter | TextFormatFlags.VerticalCenter | TextFormatFlags.NoPadding);
+                    Rectangle text = cap;
+                    if (IsMouseGesture(alternative[i])) {
+                        DrawMouse(g, alternative[i], cap);
+                        text = Rectangle.FromLTRB(cap.X + MouseSize + MouseGap, cap.Y, cap.Right, cap.Bottom);
+                    } else {
+                        DrawCap(g, cap);
+                    }
+                    TextRenderer.DrawText(g, alternative[i], font, text, SettingsForm.TextColor,
+                        TextFormatFlags.HorizontalCenter | TextFormatFlags.VerticalCenter | TextFormatFlags.SingleLine | TextFormatFlags.NoPadding);
                     x = cap.Right;
                 }
             }
+        }
+
+        private void DrawMouse(Graphics g, string gesture, Rectangle cap) {
+            bool right = gesture.IndexOf("derecho", StringComparison.OrdinalIgnoreCase) >= 0;
+            using Bitmap mouse = Icons.Create(right ? IconKind.RightClick : IconKind.LeftClick, MouseSize, SettingsForm.TextColor);
+            g.DrawImage(mouse, cap.X, cap.Y + (cap.Height - MouseSize) / 2, MouseSize, MouseSize);
         }
 
         /// <summary>El fondo de una tecla: gris oscuro, borde fino y sombra debajo.</summary>
@@ -81,7 +102,7 @@ namespace Trazo {
             x += Gap;
             int width = Measure(text);
             TextRenderer.DrawText(g, text, font, new Rectangle(x, y, width, Height), SettingsForm.SubText,
-                TextFormatFlags.HorizontalCenter | TextFormatFlags.VerticalCenter | TextFormatFlags.NoPadding);
+                TextFormatFlags.HorizontalCenter | TextFormatFlags.VerticalCenter | TextFormatFlags.SingleLine | TextFormatFlags.NoPadding);
             return x + width + Gap;
         }
     }

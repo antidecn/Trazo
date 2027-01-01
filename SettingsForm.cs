@@ -4,23 +4,24 @@ namespace Trazo {
 
     /// <summary>
     /// Configuración con el mismo aspecto que la barra de herramientas de la captura:
-    /// fondo oscuro, texto claro, acento gris claro y controles redondeados dibujados por código.
+    /// fondo oscuro, texto claro, lo elegido en claro con tinta oscura y controles redondeados dibujados por código.
     /// </summary>
     internal sealed class SettingsForm : DarkDialog {
 
         // Colores compartidos por todos los controles de la ventana
-        internal static readonly Color Back = Color.FromArgb(28, 28, 30);
+        internal static readonly Color Back = CardStyle.Back;
         internal static readonly Color Surface = Color.FromArgb(44, 44, 48);
         internal static readonly Color SurfaceHover = Color.FromArgb(58, 58, 63);
         internal static readonly Color SurfacePressed = Color.FromArgb(70, 70, 76);
         internal static readonly Color Edge = Color.FromArgb(70, 70, 76);
         internal static readonly Color TextColor = Icons.LightInk;
         internal static readonly Color SubText = Color.FromArgb(160, 160, 166);
-        // Lo destacado (botón principal, casillas marcadas) va en gris claro, como los botones activos de la barra
-        // de la captura, en vez de en un color de acento
-        internal static readonly Color Accent = Color.FromArgb(88, 88, 94);
-        internal static readonly Color AccentHover = Color.FromArgb(102, 102, 108);
-        internal static readonly Color AccentPressed = Color.FromArgb(74, 74, 80);
+        // Lo destacado (botón principal, casillas marcadas) se invierte, claro con tinta oscura, como la herramienta
+        // activa de la barra de la captura. Sin color de acento: en una captura, el color es el que elige el usuario
+        internal static readonly Color Accent = Color.FromArgb(236, 236, 238);
+        internal static readonly Color AccentHover = Color.White;
+        internal static readonly Color AccentPressed = Color.FromArgb(205, 205, 209);
+        internal static readonly Color AccentInk = Icons.DarkInk;
         /// <summary>Borde de lo elegido o con el foco, y enlaces: gris claro que destaca sobre las superficies.</summary>
         internal static readonly Color AccentLine = Color.FromArgb(185, 185, 190);
 
@@ -65,12 +66,15 @@ namespace Trazo {
                 Dock = DockStyle.Fill,
             };
 
+            // Las etiquetas de Windows dejan este hueco antes del texto: con él, los controles dibujados quedan alineados con ellas
+            int inset = LogicalToDeviceUnits(3);
+
             // Cabecera: logotipo en blanco y, debajo, la versión
             Bitmap logotypeImage = Icons.Logotype(LogicalToDeviceUnits(26), Color.White);
             var logotype = new PictureBox {
                 Image = logotypeImage,
                 Size = logotypeImage.Size,
-                Margin = new Padding(0, 0, 0, LogicalToDeviceUnits(8)),
+                Margin = new Padding(inset, 0, 0, LogicalToDeviceUnits(8)),
             };
             logotype.Disposed += (_, _) => logotypeImage.Dispose();
             var version = new Label {
@@ -152,7 +156,7 @@ namespace Trazo {
                 Size = new Size(LogicalToDeviceUnits(340), LogicalToDeviceUnits(36)),
                 // Ocupa todo el ancho de su columna
                 Anchor = AnchorStyles.Left | AnchorStyles.Right,
-                Margin = new Padding(0, 0, 0, 6),
+                Margin = new Padding(inset, 0, 0, 6),
             };
             hotkeyBox.GotFocus += (_, _) => suspendHotkey();
             hotkeyBox.LostFocus += (_, _) => resumeHotkey();
@@ -160,25 +164,21 @@ namespace Trazo {
             var hint = Hint("Haz clic en el cuadro y pulsa la combinación que quieras.\n" +
                             "Debe incluir Ctrl, Alt o Mayús (salvo Impr Pant, Pausa o F1–F24).", new Padding(0, 0, 0, 12));
 
-            var printScreenNote = new Label {
-                Text = "Para usar Impr Pant sola, desactiva antes en Windows la opción\n" +
-                       "\"Usar la tecla Impr Pant para abrir la captura de pantalla\".",
-                AutoSize = true,
-                Margin = new Padding(0, 0, 0, 2),
-            };
+            var printScreenNote = Hint("Para usar Impr Pant sola, desactiva antes en Windows la opción\n" +
+                                       "«Usar la tecla Impr Pant para abrir la captura de pantalla».", new Padding(0, 0, 0, 2));
             var settingsLink = new LinkLabel {
                 Text = "Abrir la configuración de teclado de Windows",
                 AutoSize = true,
                 LinkColor = AccentLine,
                 ActiveLinkColor = Color.White,
                 VisitedLinkColor = AccentLine,
-                LinkBehavior = LinkBehavior.HoverUnderline,
+                LinkBehavior = LinkBehavior.AlwaysUnderline,
                 Margin = new Padding(0, 0, 0, 18),
             };
             settingsLink.LinkClicked += (_, _) => Ui.OpenUrl("ms-settings:easeofaccess-keyboard");
 
             startupCheck = new DarkCheckBox("Iniciar Trazo al encender el ordenador", startWithWindows) {
-                Margin = new Padding(0, 0, 0, 10),
+                Margin = new Padding(inset, 0, 0, 10),
             };
 
             // Aspecto de la imagen copiada o guardada
@@ -189,13 +189,13 @@ namespace Trazo {
             var cornersCaption = Hint("Esquinas", new Padding(0, 0, 0, 6));
             radiusPicker = new OptionPicker(CornerRadii, output.RoundCorners ? output.CornerRadius : 0,
                 new[] { "Sin redondear", "Suaves", "Medias", "Muy redondeadas" }, DrawCornerIcon, optionSize) {
-                Margin = Padding.Empty,
+                Margin = new Padding(inset, 0, 0, 0),
             };
 
             var borderCaption = Hint("Borde", new Padding(0, 0, 0, 6));
             borderWidthPicker = new OptionPicker(BorderWidths, output.AddBorder ? output.BorderWidth : 0,
                 new[] { "Sin borde", "Fino", "Medio", "Grueso" }, DrawBorderIcon, optionSize) {
-                Margin = new Padding(0, 0, 8, 0),
+                Margin = new Padding(inset, 0, 8, 0),
             };
             int swatch = LogicalToDeviceUnits(26);
             borderColorButton = new SwatchButton(output.BorderColorValue) {
@@ -230,8 +230,8 @@ namespace Trazo {
                                   "son transparentes en PNG y blancas en JPEG y BMP.", new Padding(0, 10, 0, 20));
 
             // Aviso de versiones nuevas (una comprobación al día como mucho): solo avisa, nunca instala nada por su cuenta
-            updatesCheck = new DarkCheckBox("Comprobar actualizaciones", output.NotifyUpdates) {
-                Margin = new Padding(0, 0, 0, 20),
+            updatesCheck = new DarkCheckBox("Avisarme cuando haya una versión nueva", output.NotifyUpdates) {
+                Margin = new Padding(inset, 0, 0, 20),
             };
 
             // El color solo tiene sentido con borde
@@ -361,7 +361,27 @@ namespace Trazo {
         private static RectangleF Inner(Control c, float inset = 0.5f) =>
             new(inset, inset, c.Width - 1 - inset * 2 + 0.5f, c.Height - 1 - inset * 2 + 0.5f);
 
-        /// <summary>Botón redondeado: gris claro el principal y gris oscuro el resto.</summary>
+        /// <summary>Cara de un control: lo claro va sin borde y marca el foco por dentro; lo oscuro lleva el borde que se indique.</summary>
+        private static void DrawFace(Control c, Graphics g, RectangleF r, float radius, Color fill, bool light, bool focus, Color edge) {
+            using (GraphicsPath path = Ui.RoundedRect(r, radius)) {
+                using (var brush = new SolidBrush(fill)) g.FillPath(brush, path);
+                if (!light) {
+                    using var pen = new Pen(edge, 1f);
+                    g.DrawPath(pen, path);
+                }
+            }
+            if (light && focus) DrawInnerFocus(c, g, r, radius);
+        }
+
+        /// <summary>Foco de lo que va en claro: un aro oscuro por dentro, porque un borde claro no se vería.</summary>
+        private static void DrawInnerFocus(Control c, Graphics g, RectangleF r, float radius) {
+            float inset = Radius(c, 2);
+            using GraphicsPath path = Ui.RoundedRect(RectangleF.Inflate(r, -inset, -inset), radius - inset);
+            using var pen = new Pen(AccentInk, Radius(c, 1));
+            g.DrawPath(pen, path);
+        }
+
+        /// <summary>Botón redondeado: claro el principal y gris oscuro el resto.</summary>
         internal sealed class DarkButton : Button {
 
             private readonly bool primary;
@@ -378,7 +398,7 @@ namespace Trazo {
                 FlatStyle = FlatStyle.Flat;
                 FlatAppearance.BorderSize = 0;
                 Cursor = Cursors.Hand;
-                ForeColor = primary ? Color.White : TextColor;
+                ForeColor = InkColor(primary);
             }
 
             protected override void OnCreateControl() {
@@ -390,9 +410,12 @@ namespace Trazo {
             }
 
             /// <summary>Relleno del botón según su estado; también lo usan los botones dibujados a mano.</summary>
-            internal static Color FaceColor(bool primary, bool hover, bool pressed) => primary
+            /// <param name="rest">Color en reposo de los que no son principales; por defecto, el de los botones.</param>
+            internal static Color FaceColor(bool primary, bool hover, bool pressed, Color? rest = null) => primary
                 ? pressed ? AccentPressed : hover ? AccentHover : Accent
-                : pressed ? SurfacePressed : hover ? SurfaceHover : Surface;
+                : pressed ? SurfacePressed : hover ? SurfaceHover : rest ?? Surface;
+
+            internal static Color InkColor(bool primary) => primary ? AccentInk : TextColor;
 
             private int IconSize => LogicalToDeviceUnits(16);
             private int IconGap => LogicalToDeviceUnits(8);
@@ -414,14 +437,8 @@ namespace Trazo {
                 PaintParentBack(this, g);
                 g.SmoothingMode = SmoothingMode.AntiAlias;
                 Color fill = FaceColor(primary, hover, pressed);
-                using (GraphicsPath path = Ui.RoundedRect(Inner(this), Radius(this, 6))) {
-                    using var brush = new SolidBrush(Enabled ? fill : Surface);
-                    g.FillPath(brush, path);
-                    if (!primary || Focused) {
-                        using var pen = new Pen(Focused && ShowFocusCues ? AccentLine : Edge, 1f);
-                        if (!primary || ShowFocusCues) g.DrawPath(pen, path);
-                    }
-                }
+                bool focus = Focused && ShowFocusCues;
+                DrawFace(this, g, Inner(this), Radius(this, 6), Enabled ? fill : Surface, primary, focus, focus ? AccentLine : Edge);
                 Color ink = Enabled ? ForeColor : SubText;
                 if (icon == null) {
                     TextRenderer.DrawText(g, Text, Font, ClientRectangle, ink, TextFormatFlags.HorizontalCenter | TextFormatFlags.VerticalCenter);
@@ -439,7 +456,7 @@ namespace Trazo {
             }
         }
 
-        /// <summary>Casilla redondeada: gris claro con una marca blanca cuando está activada.</summary>
+        /// <summary>Casilla redondeada: clara con la marca oscura cuando está activada.</summary>
         private sealed class DarkCheckBox : CheckBox {
 
             private bool hover;
@@ -473,17 +490,12 @@ namespace Trazo {
 
                 int size = BoxSize;
                 var box = new RectangleF(0.5f, (Height - size) / 2f + 0.5f, size - 1, size - 1);
-                using (GraphicsPath path = Ui.RoundedRect(box, Radius(this, 4))) {
-                    using var brush = new SolidBrush(Checked ? (hover ? AccentHover : Accent) : hover ? SurfaceHover : Surface);
-                    g.FillPath(brush, path);
-                    if (!Checked || (Focused && ShowFocusCues)) {
-                        using var pen = new Pen(Focused && ShowFocusCues ? Color.White : hover ? SubText : Edge, 1f);
-                        g.DrawPath(pen, path);
-                    }
-                }
+                bool focus = Focused && ShowFocusCues;
+                DrawFace(this, g, box, Radius(this, 4), DarkButton.FaceColor(Checked, hover, pressed: false), Checked, focus,
+                         focus ? Color.White : hover ? SubText : Edge);
                 if (Checked) {
                     float s = size / 18f;
-                    using var check = new Pen(Color.White, 2f * s) { StartCap = LineCap.Round, EndCap = LineCap.Round, LineJoin = LineJoin.Round };
+                    using var check = new Pen(AccentInk, 2f * s) { StartCap = LineCap.Round, EndCap = LineCap.Round, LineJoin = LineJoin.Round };
                     g.DrawLines(check, new[] {
                         new PointF(box.X + 4.5f * s, box.Y + 9 * s),
                         new PointF(box.X + 7.5f * s, box.Y + 12 * s),
@@ -525,7 +537,7 @@ namespace Trazo {
                 using GraphicsPath path = Ui.RoundedRect(Inner(this, 1), Radius(this, 5));
                 // Desactivado (sin borde): el color se apaga
                 using (var brush = new SolidBrush(Enabled ? color : Color.FromArgb(70, color))) g.FillPath(brush, path);
-                using var pen = new Pen(Focused && ShowFocusCues ? AccentLine : hover && Enabled ? Color.White : Color.FromArgb(200, 255, 255, 255), 1.5f);
+                using var pen = new Pen(!Enabled ? Edge : Focused && ShowFocusCues ? AccentLine : hover ? Color.White : Color.FromArgb(200, 255, 255, 255), 1.5f);
                 g.DrawPath(pen, path);
             }
         }
@@ -603,18 +615,13 @@ namespace Trazo {
                 Graphics g = e.Graphics;
                 PaintParentBack(this, g);
                 g.SmoothingMode = SmoothingMode.AntiAlias;
-                using (GraphicsPath path = Ui.RoundedRect(Inner(this), Radius(this, 6))) {
-                    // Como los botones de la barra: blanco translúcido al pasar por encima y más marcado si está elegido
-                    int alpha = Checked ? 55 : hover ? 30 : 0;
-                    using (var brush = new SolidBrush(alpha > 0 ? Color.FromArgb(alpha, 255, 255, 255) : Surface)) g.FillPath(brush, path);
-                    using var pen = new Pen(Checked ? AccentLine : Edge, Checked ? 1.5f : 1f);
-                    g.DrawPath(pen, path);
-                    if (Focused && ShowFocusCues && !Checked) {
-                        using var focus = new Pen(AccentLine, 1f) { DashStyle = DashStyle.Dot };
-                        g.DrawPath(focus, path);
-                    }
-                }
-                if (Image != null) g.DrawImage(Image, (Width - Image.Width) / 2, (Height - Image.Height) / 2, Image.Width, Image.Height);
+                bool focus = Focused && ShowFocusCues;
+                DrawFace(this, g, Inner(this), Radius(this, 6), Checked ? Accent : hover ? SurfaceHover : Surface, Checked, focus,
+                         focus ? AccentLine : Edge);
+                if (Image == null) return;
+                var icon = new Rectangle((Width - Image.Width) / 2, (Height - Image.Height) / 2, Image.Width, Image.Height);
+                if (Checked) Icons.DrawDark(g, Image, icon);
+                else g.DrawImage(Image, icon);
             }
         }
 

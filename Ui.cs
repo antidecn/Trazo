@@ -69,6 +69,55 @@ namespace Trazo {
             return path;
         }
 
+        /// <summary>
+        /// Rellena un rectángulo redondeado. Va medio píxel antes porque GDI+ centra las coordenadas en los píxeles: así el
+        /// relleno cae en píxeles enteros y los bordes salen nítidos.
+        /// </summary>
+        public static void FillRounded(Graphics g, Rectangle r, float radius, Color color) {
+            g.SmoothingMode = SmoothingMode.AntiAlias;
+            using GraphicsPath path = RoundedRect(new RectangleF(r.X - 0.5f, r.Y - 0.5f, r.Width, r.Height), radius);
+            using var brush = new SolidBrush(color);
+            g.FillPath(brush, path);
+        }
+
+        // Sombra de barras y tarjetas al 100 %: cae 4 px y se difumina en 10. Por dentro empieza algo antes del borde,
+        // que es lo que asoma por abajo al estar desplazada
+        private const int ShadowDrop = 4, ShadowBlur = 10, ShadowInset = 5;
+        /// <summary>Opacidad de cada capa de la sombra, de fuera adentro: apiladas dan una caída suave.</summary>
+        private static readonly int[] shadowLayers = ShadowLayers();
+
+        private static int[] ShadowLayers() {
+            var layers = new int[ShadowBlur + ShadowInset];
+            double covered = 0;
+            for (int i = 0; i < layers.Length; i++) {
+                double distance = ShadowBlur - i;
+                double target = 0.4 / (1 + Math.Exp(distance / 2.9));
+                layers[i] = (int)Math.Round(255 * (1 - (1 - target) / (1 - covered)));
+                covered = 1 - (1 - covered) * (1 - layers[i] / 255.0);
+            }
+            return layers;
+        }
+
+        /// <summary>Lo que ocupa una tarjeta con su sombra: lo que hay que repintar cuando aparece, se mueve o se va.</summary>
+        public static Rectangle ShadowBounds(Rectangle card, float scale) {
+            if (card.IsEmpty) return card;
+            int reach = (int)Math.Ceiling((ShadowBlur + ShadowDrop) * scale) + 1;
+            return Rectangle.Inflate(card, reach, reach);
+        }
+
+        /// <summary>Sombra suave debajo de una tarjeta: la separa de la captura sin necesidad de borde.</summary>
+        public static void DrawShadow(Graphics g, Rectangle card, float radius, float scale) {
+            if (!g.IsVisible(ShadowBounds(card, scale))) return;
+            g.SmoothingMode = SmoothingMode.AntiAlias;
+            var shadow = new RectangleF(card.X, card.Y + ShadowDrop * scale, card.Width, card.Height);
+            for (int i = 0; i < shadowLayers.Length; i++) {
+                float grow = (ShadowBlur - i) * scale;
+                using GraphicsPath path = RoundedRect(RectangleF.Inflate(shadow, grow, grow), Math.Max(0, radius + grow));
+                using var brush = new SolidBrush(Color.FromArgb(shadowLayers[i], 0, 0, 0));
+                g.FillPath(brush, path);
+            }
+        }
+
         /// <summary>Brillo percibido de un color, de 0 a 255.</summary>
         public static int Luma(Color c) => Luma(c.R, c.G, c.B);
 
@@ -78,9 +127,9 @@ namespace Trazo {
         /// Muestra de color redondeada, como las del selector de color: el borde es blanco y más grueso
         /// en la elegida, blanco fino al pasar por encima y apenas visible en las demás.
         /// </summary>
-        public static void DrawSwatch(Graphics g, Rectangle rect, Color color, bool chosen, bool hover, float scale) {
+        public static void DrawSwatch(Graphics g, Rectangle rect, Color color, bool chosen, bool hover, float scale, int radius = 5) {
             g.SmoothingMode = SmoothingMode.AntiAlias;
-            using GraphicsPath path = RoundedRect(new RectangleF(rect.X + 0.5f, rect.Y + 0.5f, rect.Width - 1, rect.Height - 1), 5 * scale);
+            using GraphicsPath path = RoundedRect(new RectangleF(rect.X + 0.5f, rect.Y + 0.5f, rect.Width - 1, rect.Height - 1), radius * scale);
             using (var b = new SolidBrush(color)) g.FillPath(b, path);
             Color ink = chosen || hover ? Color.White : Color.FromArgb(70, 255, 255, 255);
             using var pen = new Pen(ink, chosen ? 2f * scale : 1f);
@@ -153,22 +202,23 @@ namespace Trazo {
         public static readonly Color Back = Color.FromArgb(28, 28, 30);
         private static readonly Color OkGreen = Color.FromArgb(90, 200, 120);
         private static readonly Color FootGray = Color.FromArgb(150, 150, 150);
-        /// <summary>Borde fino de la tarjeta del texto leído: el mismo gris translúcido que el de las barras de cristal.</summary>
-        private static readonly Color CardEdge = Color.FromArgb(70, 255, 255, 255);
         private const TextFormatFlags BodyFlags =
             TextFormatFlags.WordBreak | TextFormatFlags.TextBoxControl | TextFormatFlags.EndEllipsis | TextFormatFlags.NoPrefix;
 
         private readonly float scale;
         /// <summary>Texto de los avisos de una línea (y de otras etiquetas de la captura).</summary>
         public Font Label { get; }
+        /// <summary>Códigos de color y medidas de la captura.</summary>
+        public Font Data { get; }
         private readonly Font title, body, foot;
 
         public CardStyle(float scale) {
             this.scale = scale;
             Label = UiFont.Text(12f * scale, GraphicsUnit.Pixel);
-            title = UiFont.Title(12f * scale, GraphicsUnit.Pixel);
+            Data = UiFont.Data(12f * scale, GraphicsUnit.Pixel);
+            title = UiFont.Title(13f * scale, GraphicsUnit.Pixel);
             body = UiFont.Text(13.5f * scale, GraphicsUnit.Pixel);
-            foot = UiFont.Text(11f * scale, GraphicsUnit.Pixel);
+            foot = UiFont.Text(12f * scale, GraphicsUnit.Pixel);
         }
 
         private int Px(float logical) => (int)(logical * scale);
@@ -197,13 +247,9 @@ namespace Trazo {
             return new Size(width, height);
         }
 
-        public void DrawMessage(Graphics g, Rectangle r, string message, Color? swatch, Color back) {
+        /// <summary>El contenido del aviso; la tarjeta la pinta quien lo muestra.</summary>
+        public void DrawMessage(Graphics g, Rectangle r, string message, Color? swatch) {
             g.SmoothingMode = SmoothingMode.AntiAlias;
-            using (GraphicsPath path = Ui.RoundedRect(r, MessageRadius))
-            using (var brush = new SolidBrush(back)) {
-                g.FillPath(brush, path);
-            }
-
             Rectangle textRect = r;
             if (swatch is Color c) {
                 var box = new Rectangle(r.X + Pad, r.Y + (r.Height - SwatchSize) / 2, SwatchSize, SwatchSize);
@@ -226,32 +272,31 @@ namespace Trazo {
             return new Size(width, Pad + TitleHeight + Math.Min(size.Height, Px(260)) + Px(4) + FootHeight + Pad);
         }
 
-        /// <param name="hint">Añadido al pie (por ejemplo, cómo ocultar la tarjeta); null si no hace falta.</param>
-        public void DrawOcr(Graphics g, Rectangle r, string text, string? hint, Color back) {
+        /// <summary>El contenido de la tarjeta del texto leído; la tarjeta la pinta quien la muestra.</summary>
+        /// <param name="hint">A la derecha del pie (por ejemplo, cómo ocultar la tarjeta); null si no hace falta.</param>
+        public void DrawOcr(Graphics g, Rectangle r, string text, string? hint) {
             g.SmoothingMode = SmoothingMode.AntiAlias;
-            // Medio píxel hacia dentro y con el radio medio píxel menor: concéntrico con el borde de la tarjeta
-            using (GraphicsPath path = Ui.RoundedRect(new RectangleF(r.X + 0.5f, r.Y + 0.5f, r.Width - 1, r.Height - 1), OcrRadius - 0.5f)) {
-                using var brush = new SolidBrush(back);
-                g.FillPath(brush, path);
-                using var border = new Pen(CardEdge, 1);
-                g.DrawPath(border, path);
-            }
-
             var titleRect = new Rectangle(r.X + Pad, r.Y + Pad, r.Width - Pad * 2, TitleHeight);
-            TextRenderer.DrawText(g, "✓  Texto copiado al portapapeles", title, titleRect, OkGreen, TextFormatFlags.Left | TextFormatFlags.Top);
+            int iconSize = Px(16);
+            using (Bitmap check = Icons.Create(IconKind.Check, iconSize, OkGreen)) {
+                g.DrawImage(check, titleRect.X, titleRect.Y + (title.Height - iconSize) / 2, iconSize, iconSize);
+            }
+            Rectangle titleText = Rectangle.FromLTRB(titleRect.X + iconSize + Px(4), titleRect.Y, titleRect.Right, titleRect.Bottom);
+            TextRenderer.DrawText(g, "Texto copiado al portapapeles", title, titleText, Color.White, TextFormatFlags.Left | TextFormatFlags.Top);
 
             var footRect = new Rectangle(titleRect.Left, r.Bottom - Pad - FootHeight, titleRect.Width, FootHeight);
             var bodyRect = Rectangle.FromLTRB(titleRect.Left, titleRect.Bottom, titleRect.Right, footRect.Top - Px(4));
             TextRenderer.DrawText(g, text, body, bodyRect, Color.White, BodyFlags);
 
             int lines = text.Split('\n').Length;
-            string summary = $"{lines} {(lines == 1 ? "línea" : "líneas")} · {text.Length} caracteres";
-            if (hint != null) summary += " · " + hint;
+            string summary = $"{lines} {(lines == 1 ? "línea" : "líneas")}, {text.Length} {(text.Length == 1 ? "carácter" : "caracteres")}";
             TextRenderer.DrawText(g, summary, foot, footRect, FootGray, TextFormatFlags.Left | TextFormatFlags.Bottom);
+            if (hint != null) TextRenderer.DrawText(g, hint, foot, footRect, FootGray, TextFormatFlags.Right | TextFormatFlags.Bottom);
         }
 
         public void Dispose() {
             Label.Dispose();
+            Data.Dispose();
             title.Dispose();
             body.Dispose();
             foot.Dispose();

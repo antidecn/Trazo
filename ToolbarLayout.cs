@@ -12,7 +12,9 @@ namespace Trazo {
         private static readonly string[] DefaultVisible = {
             "Rectangle", "Ellipse", "Arrows", "Line", "Highlighter", "Text", Separator,
             "Pixelate", "Picker", "Ocr", Separator,
-            "Copy", "Save", "Undo", "Close",
+            // Deshacer, lejos de Cerrar: pulsar uno por otro haría perder lo dibujado
+            "Undo", Separator,
+            "Copy", "Save", "Close",
         };
 
         private static readonly HashSet<string> Known = new(DefaultVisible.Where(k => k != Separator));

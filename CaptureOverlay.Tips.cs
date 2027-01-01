@@ -40,7 +40,7 @@ namespace Trazo {
             tipTimer.Stop();
             tipText = null;
             if (tipRect.IsEmpty) return;
-            Invalidate(Rectangle.Inflate(tipRect, 2, 2));
+            Invalidate(Ui.ShadowBounds(tipRect, scale));
             tipRect = Rectangle.Empty;
             sinceTipHidden.Restart();
         }
@@ -61,19 +61,18 @@ namespace Trazo {
             int y = tipBelow ? (below + size.Height <= area.Bottom ? below : above) : (above >= area.Top ? above : below);
             int x = MathUtil.Clamp(tipAnchor.X + (tipAnchor.Width - size.Width) / 2, area.Left, area.Right - size.Width);
             tipRect = new Rectangle(new Point(x, y), size);
-            Invalidate(Rectangle.Inflate(tipRect, 2, 2));
+            Invalidate(Ui.ShadowBounds(tipRect, scale));
+        }
+
+        /// <summary>Fondo de las tarjetas pintadas sobre la captura (descripciones y recordatorio), con su sombra.</summary>
+        private void DrawCard(Graphics g, Rectangle card, int radius) {
+            Ui.DrawShadow(g, card, radius, scale);
+            Ui.FillRounded(g, card, radius, CardBack);
         }
 
         private void DrawTip(Graphics g) {
             if (tipRect.IsEmpty || tipText == null) return;
-            g.SmoothingMode = SmoothingMode.AntiAlias;
-            var inner = new RectangleF(tipRect.X + 0.5f, tipRect.Y + 0.5f, tipRect.Width - 1, tipRect.Height - 1);
-            using (GraphicsPath path = Ui.RoundedRect(inner, S(6)))
-            using (var back = new SolidBrush(CardBack))
-            using (var edge = new Pen(GlassEdge, 1f)) {
-                g.FillPath(back, path);
-                g.DrawPath(edge, path);
-            }
+            DrawCard(g, tipRect, S(6));
             string[] lines = tipText.Split('\n');
             int lineHeight = TipLineHeight;
             int y = tipRect.Y + S(6);

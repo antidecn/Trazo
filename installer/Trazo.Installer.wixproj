@@ -9,7 +9,7 @@
   -->
 
   <PropertyGroup>
-    <AppVersion>1.6.3</AppVersion>
+    <AppVersion>1.6.4</AppVersion>
     <OutputName>Trazo-$(AppVersion)</OutputName>
     <Platform>x64</Platform>
     <InstallerPlatform>x64</InstallerPlatform>
@@ -38,7 +38,7 @@
     <TrazoArtDir>$(MSBuildThisFileDirectory)obj\art\</TrazoArtDir>
   </PropertyGroup>
   <ItemGroup>
-    <TrazoArtInput Include="art\*.cs;art\*.csproj;..\assets\Trazo-simbolo.ai;..\assets\JetBrainsMono-Regular.ttf;..\assets\JetBrainsMono-SemiBold.ttf" />
+    <TrazoArtInput Include="art\*.cs;art\*.csproj;..\assets\Trazo-simbolo.ai;..\assets\Onest-*.ttf" />
     <Compile Include="$(TrazoArtDir)TrazoArt.wxs" />
   </ItemGroup>
 
@@ -52,7 +52,7 @@
     Ver installer\README.md.
   -->
   <ItemGroup>
-    <TrazoTitleBarInput Include="titlebar\*.cs;titlebar\*.csproj;..\Trazo.ico;..\TrazoTray.ico;..\TrazoTrayBlack.ico;..\assets\JetBrainsMono-Regular.ttf;..\assets\JetBrainsMono-SemiBold.ttf" />
+    <TrazoTitleBarInput Include="titlebar\*.cs;titlebar\*.csproj;..\Trazo.ico;..\TrazoTray.ico;..\TrazoTrayBlack.ico;..\assets\Onest-*.ttf" />
   </ItemGroup>
 
   <Target Name="TrazoTitleBar" BeforeTargets="BeforeBuild" Inputs="@(TrazoTitleBarInput)" Outputs="$(TrazoTitleBarDir)TrazoTitleBar.exe">

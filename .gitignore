@@ -19,7 +19,15 @@ CLAUDE.md
 
 # Scripts locales (iconos, capturas del README); el logo fuente sí se sube
 assets/*.ps1
+/assets/capturas-readme.html
+/assets/panel-ejemplo.html
+/assets/escenas.js
+/assets/trazo-ui.js
+/assets/JetBrainsMono-SemiBold.ttf
 
 # Material interno en preparación
 /video/
 assets/video/
+
+# Pruebas y propuestas de diseño: solo en local
+/pruebas/

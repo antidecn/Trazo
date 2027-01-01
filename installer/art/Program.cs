@@ -31,16 +31,16 @@ while (!File.Exists(Path.Combine(root, "assets", "Trazo-simbolo.ai"))) {
     root = Path.GetDirectoryName(root.TrimEnd(Path.DirectorySeparatorChar)) ?? throw new FileNotFoundException("No se encuentra assets\\Trazo-simbolo.ai");
 }
 using GraphicsPath logotype = Symbol.Read(Path.Combine(root, "assets", "Trazo-simbolo.ai"), Symbol.LogotypePage);
-// Tipografía de Trazo (la misma que lleva la aplicación dentro): JetBrains Mono SemiBold para títulos y Regular para el resto
-using var titleFonts = new PrivateFontCollection();
-titleFonts.AddFontFile(Path.Combine(root, "assets", "JetBrainsMono-SemiBold.ttf"));
-using var textFonts = new PrivateFontCollection();
-textFonts.AddFontFile(Path.Combine(root, "assets", "JetBrainsMono-Regular.ttf"));
 
 // Altura del texto del sistema (propiedad TextHeight de Windows Installer) en cada escala: 16 px al 100 %.
 // Una unidad de diálogo mide TextHeight / 12 píxeles.
 int[] scales = [16, 20, 24, 28, 32];
 
+// Las fuentes de la aplicación (UiFont): Onest Medium para los títulos y Onest para el resto
+using var titleFonts = new PrivateFontCollection();
+titleFonts.AddFontFile(Path.Combine(root, "assets", "Onest-Medium.ttf"));
+using var textFonts = new PrivateFontCollection();
+textFonts.AddFontFile(Path.Combine(root, "assets", "Onest-Regular.ttf"));
 var art = new Art(logotype, titleFonts.Families[0], textFonts.Families[0]);
 var assets = new List<(string Id, int W, int H, Action<Graphics, float> Draw)>();
 void Add(string id, int w, int h, Action<Graphics, float> draw) => assets.Add((id, w, h, draw));
@@ -102,7 +102,8 @@ foreach (var (id, w, h, draw) in assets) {
             g.SmoothingMode = SmoothingMode.AntiAlias;
             g.PixelOffsetMode = PixelOffsetMode.HighQuality;
             g.CompositingQuality = CompositingQuality.HighQuality;
-            g.TextRenderingHint = TextRenderingHint.AntiAliasGridFit;
+            // Sin ajustar a la cuadrícula: Onest no lleva instrucciones para ello y juntaría las palabras
+            g.TextRenderingHint = TextRenderingHint.AntiAlias;
             draw(g, s / 16f);
         }
         string file = $"Tz{id}{s}.bmp";
@@ -127,7 +128,8 @@ internal sealed class Art(GraphicsPath logotype, FontFamily titleFamily, FontFam
     public static readonly Color Footer = Color.FromArgb(21, 21, 23);
     public static readonly Color Surface = Color.FromArgb(44, 44, 48);
     public static readonly Color Edge = Color.FromArgb(70, 70, 76);
-    public static readonly Color Accent = Color.FromArgb(88, 88, 94);
+    public static readonly Color Accent = Color.FromArgb(236, 236, 238);
+    public static readonly Color AccentInk = Color.FromArgb(28, 28, 30);
     public static readonly Color AccentLine = Color.FromArgb(185, 185, 190);
     public static readonly Color Ink = Color.FromArgb(240, 240, 240);
     public static readonly Color SubText = Color.FromArgb(160, 160, 166);
@@ -137,7 +139,6 @@ internal sealed class Art(GraphicsPath logotype, FontFamily titleFamily, FontFam
 
     private static float Px(float units, float f) => units * 16f / 12f * f;
 
-    /// <summary>Títulos en JetBrains Mono SemiBold y el resto en Regular, como la aplicación.</summary>
     private Font TitleFont(float points, float f) => new(titleFamily, points * 96f / 72f * f, FontStyle.Regular, GraphicsUnit.Pixel);
     private Font TextFont(float points, float f) => new(textFamily, points * 96f / 72f * f, FontStyle.Regular, GraphicsUnit.Pixel);
 
@@ -183,7 +184,7 @@ internal sealed class Art(GraphicsPath logotype, FontFamily titleFamily, FontFam
         Symbol.Fill(g, logotype, Color.White, width, width / 2f, area.Height / 2f);
     }
 
-    /// <summary>Como los botones de la configuración: el principal gris claro y los demás gris oscuro con borde.</summary>
+    /// <summary>Como los botones de la configuración: el principal claro con el texto oscuro y los demás gris oscuro con borde.</summary>
     public void Button(Graphics g, float f, int w, int h, string text, bool primary, Color back) {
         g.Clear(back);
         using (GraphicsPath path = Rounded(Inner(g, 0.5f * f), 6 * f)) {
@@ -194,15 +195,16 @@ internal sealed class Art(GraphicsPath logotype, FontFamily titleFamily, FontFam
                 g.DrawPath(pen, path);
             }
         }
-        using Font font = TextFont(9, f);
-        Text(g, text, font, primary ? Color.White : Ink, g.VisibleClipBounds, StringAlignment.Center, StringAlignment.Center);
+        // Lo oscuro sobre claro se ve más fino: el principal lleva el grosor de los títulos para compensar
+        using Font font = primary ? TitleFont(9, f) : TextFont(9, f);
+        Text(g, text, font, primary ? AccentInk : Ink, g.VisibleClipBounds, StringAlignment.Center, StringAlignment.Center);
     }
 
-    /// <summary>Como las opciones de la configuración: elegida, con fondo más claro y borde gris claro.</summary>
+    /// <summary>Opción del asistente: la elegida, con fondo más claro y borde gris claro.</summary>
     public void Option(Graphics g, float f, int w, int h, string title, string text, bool selected) {
         g.Clear(Back);
         using (GraphicsPath path = Rounded(Inner(g, 0.75f * f), 8 * f)) {
-            using var brush = new SolidBrush(selected ? Blend(Back, Color.White, 55) : Surface);
+            using var brush = new SolidBrush(selected ? Blend(Back, Color.White, 25) : Surface);
             g.FillPath(brush, path);
             using var pen = new Pen(selected ? AccentLine : Edge, (selected ? 1.5f : 1f) * f);
             g.DrawPath(pen, path);
@@ -247,7 +249,7 @@ internal sealed class Art(GraphicsPath logotype, FontFamily titleFamily, FontFam
         g.DrawString(text, textFont, brush, new RectangleF(x, top + titleHeight + gap, width, lineHeight * 2.2f), format);
     }
 
-    /// <summary>Como las casillas de la configuración: gris claro con una marca blanca cuando está activada.</summary>
+    /// <summary>Como las casillas de la configuración: clara con la marca oscura cuando está activada.</summary>
     public void CheckBox(Graphics g, float f, int w, int h, string text, bool isChecked) {
         g.Clear(Back);
         float size = 18 * f;
@@ -261,7 +263,7 @@ internal sealed class Art(GraphicsPath logotype, FontFamily titleFamily, FontFam
             }
         }
         if (isChecked) {
-            using var check = new Pen(Color.White, 2f * f) { StartCap = LineCap.Round, EndCap = LineCap.Round, LineJoin = LineJoin.Round };
+            using var check = new Pen(AccentInk, 2f * f) { StartCap = LineCap.Round, EndCap = LineCap.Round, LineJoin = LineJoin.Round };
             g.DrawLines(check, [
                 new PointF(box.X + 4.5f * f, box.Y + 9 * f),
                 new PointF(box.X + 7.5f * f, box.Y + 12 * f),

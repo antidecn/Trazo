@@ -16,7 +16,7 @@ namespace Trazo {
 
         private static Toast? current;
 
-        /// <summary>La tarjeta ya compuesta, con su transparencia.</summary>
+        /// <summary>La tarjeta ya compuesta, con su sombra y su transparencia.</summary>
         private readonly Bitmap image;
         /// <summary>Opacidad de toda la tarjeta (255 = opaca).</summary>
         private readonly byte opacity;
@@ -35,12 +35,12 @@ namespace Trazo {
 
         public static void ShowMessage(string message, Point near, Color? swatch = null) =>
             new Toast(near, s => s.MeasureMessage(message, swatch != null), s => s.MessageRadius, 2500, 235,
-                (g, s, r) => s.DrawMessage(g, r, message, swatch, CardStyle.Back)).ShowAlone();
+                (g, s, r) => s.DrawMessage(g, r, message, swatch)).ShowAlone();
 
         public static void ShowOcr(string text, Point near) =>
             // Más tiempo cuanto más largo es el texto; casi opaca para que lo de debajo no se mezcle con él
             new Toast(near, s => s.MeasureOcr(text), s => s.OcrRadius, Math.Max(3500, Math.Min(8000, 2500 + text.Length * 25)), 250,
-                (g, s, r) => s.DrawOcr(g, r, text, null, CardStyle.Back)).ShowAlone();
+                (g, s, r) => s.DrawOcr(g, r, text, null)).ShowAlone();
 
         /// <summary>Cierra el aviso visible, si lo hay. Devuelve true si había uno.</summary>
         public static bool CloseCurrent() {
@@ -60,10 +60,18 @@ namespace Trazo {
             StartPosition = FormStartPosition.Manual;
             TopMost = true;
 
-            using var style = new CardStyle(DeviceDpi / 96f);
-            Bounds = style.TopCenter(Screen.FromPoint(near).Bounds, measure(style));
+            float scale = DeviceDpi / 96f;
+            using var style = new CardStyle(scale);
+            Rectangle card = style.TopCenter(Screen.FromPoint(near).Bounds, measure(style));
+            Bounds = Ui.ShadowBounds(card, scale);
             target = Location;
-            image = Compose(style, radius(style), paint);
+            card.Offset(-Left, -Top);
+            image = new Bitmap(Width, Height, PixelFormat.Format32bppArgb);
+            using (Graphics g = Graphics.FromImage(image))
+            using (Bitmap content = Compose(style, card.Size, radius(style), paint)) {
+                Ui.DrawShadow(g, card, radius(style), scale);
+                g.DrawImage(content, card);
+            }
 
             frames = new FrameLoop(this, "Trazo: animación del aviso", AnimationFrame);
             closeTimer.Interval = visibleMs;
@@ -74,8 +82,8 @@ namespace Trazo {
         /// La tarjeta se pinta sobre su color de fondo, opaco (el texto que pinta Windows no respeta la transparencia),
         /// y después toma la transparencia de su forma redondeada, suavizada.
         /// </summary>
-        private Bitmap Compose(CardStyle style, int radius, Action<Graphics, CardStyle, Rectangle> paint) {
-            var r = new Rectangle(Point.Empty, Size);
+        private static Bitmap Compose(CardStyle style, Size size, int radius, Action<Graphics, CardStyle, Rectangle> paint) {
+            var r = new Rectangle(Point.Empty, size);
             var card = new Bitmap(r.Width, r.Height, PixelFormat.Format32bppArgb);
             using (Graphics g = Graphics.FromImage(card)) {
                 g.Clear(CardStyle.Back);

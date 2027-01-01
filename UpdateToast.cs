@@ -30,7 +30,7 @@ namespace Trazo {
         private Rectangle hover = Rectangle.Empty;
 
         public UpdateToast(Version latest, Version current) {
-            body = $"La versión {latest} ya está disponible (tienes la {current}).\nTú decides si instalarla.";
+            body = $"La nueva es la {latest} y tienes la {current}.";
 
             AutoScaleMode = AutoScaleMode.None;
             FormBorderStyle = FormBorderStyle.None;
@@ -210,7 +210,7 @@ namespace Trazo {
                     g.DrawPath(pen, path);
                 }
             }
-            TextRenderer.DrawText(g, text, buttonFont, r, primary ? Color.White : SettingsForm.TextColor,
+            TextRenderer.DrawText(g, text, buttonFont, r, SettingsForm.DarkButton.InkColor(primary),
                 TextFormatFlags.HorizontalCenter | TextFormatFlags.VerticalCenter | TextFormatFlags.NoPrefix);
         }
 

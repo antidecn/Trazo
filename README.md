@@ -109,6 +109,6 @@ La versión se cambia en `Trazo.csproj` (`Version`) y en `installer\Trazo.Instal
 
 Trazo tiene el código visible, pero **no es software libre**: puedes usarlo, compilarlo y hacer un fork, pero no usarlo con fines comerciales ni distribuirlo como propio. Los términos completos están en [LICENSE](LICENSE).
 
-La tipografía [JetBrains Mono](https://github.com/JetBrains/JetBrainsMono) se distribuye con la licencia [SIL Open Font License](assets/JetBrainsMono-OFL.txt).
+Las tipografías [Onest](https://github.com/googlefonts/onest) y [JetBrains Mono](https://github.com/JetBrains/JetBrainsMono) se distribuyen con la SIL Open Font License ([licencia de Onest](assets/Onest-OFL.txt), [licencia de JetBrains Mono](assets/JetBrainsMono-OFL.txt)).
 
 © 2026 [Antidecn](https://github.com/antidecn)

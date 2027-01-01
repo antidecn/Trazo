@@ -26,8 +26,8 @@
   <ItemGroup>
     <EmbeddedResource Include="..\..\TrazoTray.ico" LogicalName="TrazoTray.ico" />
     <EmbeddedResource Include="..\..\TrazoTrayBlack.ico" LogicalName="TrazoTrayBlack.ico" />
-    <EmbeddedResource Include="..\..\assets\JetBrainsMono-Regular.ttf" LogicalName="JetBrainsMono-Regular.ttf" />
-    <EmbeddedResource Include="..\..\assets\JetBrainsMono-SemiBold.ttf" LogicalName="JetBrainsMono-SemiBold.ttf" />
+    <EmbeddedResource Include="..\..\assets\Onest-Regular.ttf" LogicalName="Onest-Regular.ttf" />
+    <EmbeddedResource Include="..\..\assets\Onest-Medium.ttf" LogicalName="Onest-Medium.ttf" />
   </ItemGroup>
 
 </Project>

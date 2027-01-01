@@ -1,7 +1,7 @@
 namespace Trazo {
 
     /// <summary>
-    /// Barra contextual del elemento seleccionado (o del texto que se escribe): un cristal pequeño justo encima de él
+    /// Barra contextual del elemento seleccionado (o del texto que se escribe): una barra pequeña justo encima de él
     /// (debajo si no cabe) con solo lo que se puede cambiar de ese elemento, más duplicar y borrar. Los cambios se
     /// aplican a ese elemento y quedan como estilo para los siguientes. Se esconde mientras se arrastra o redimensiona.
     /// </summary>
@@ -16,20 +16,18 @@ namespace Trazo {
         private ToolStripSeparator shapeActionsSeparator = null!;
         private ToolStripButton shapeDuplicateButton = null!;
         private ToolStripButton shapeDeleteButton = null!;
-        private Bitmap? shapeBarBackdrop;
         /// <summary>La barra quedó debajo del elemento porque encima no cabía.</summary>
         private bool shapeBarBelow;
         /// <summary>Estilo del elemento con el que se pusieron los botones por última vez.</summary>
         private object? shapeBarStyle;
 
-        /// <summary>Rojo suave del botón de borrar, legible sobre el cristal oscuro.</summary>
+        /// <summary>Rojo suave del botón de borrar, legible sobre la barra oscura.</summary>
         private static readonly Color DeleteInk = Color.FromArgb(255, 107, 99);
 
         private ToolStrip BuildShapeBar() {
-            ToolStrip strip = NewGlassStrip();
+            ToolStrip strip = NewBarStrip();
             // Más compacta que la principal: es una ayuda junto al elemento, no la barra de trabajo
-            int pad = GlassPad / 2;
-            strip.Padding = new Padding(pad + 2, pad, pad, pad);
+            strip.Padding = BarPadding(BarPad / 2);
 
             T Add<T>(T item) where T : ToolStripItem {
                 strip.Items.Add(item);
@@ -39,7 +37,7 @@ namespace Trazo {
                 DisplayStyle = ToolStripItemDisplayStyle.Image,
                 ToolTipText = tip,
                 AutoToolTip = false,
-                Padding = new Padding(S(3)),
+                Padding = new Padding(ButtonPad),
                 Margin = new Padding(1, 0, 1, 0),
             });
 
@@ -103,10 +101,7 @@ namespace Trazo {
             }
         }
 
-        /// <summary>
-        /// Muestra, coloca o esconde la barra según lo seleccionado. El fondo difuminado se rehace solo si se mueve
-        /// o vuelve a aparecer (mientras estaba escondida la zona ha podido cambiar).
-        /// </summary>
+        /// <summary>Muestra, coloca o esconde la barra según lo seleccionado.</summary>
         private void UpdateShapeBar() {
             Shape? target = ShapeBarTarget;
             if (target == null) {
@@ -116,29 +111,30 @@ namespace Trazo {
 
             UpdateShapeBarButtons(target);
             Rectangle bounds = ShapeBarBounds(SelectedFrame(target) ?? target.Bounds, shapeBar.PreferredSize);
-            if (bounds != shapeBar.Bounds || !shapeBar.Visible) {
-                shapeBar.Bounds = bounds;
-                shapeBarBackdrop?.Dispose();
-                shapeBarBackdrop = CreateBlurredBackdrop(bounds);
-            }
+            shapeBar.Bounds = bounds;
             shapeBar.Visible = true;
         }
 
         /// <summary>
-        /// Encima del elemento y centrada en él; debajo si no cabe arriba y, si tampoco, por dentro. Nunca sale de la
-        /// pantalla ni tapa la franja del marco desde la que se redimensiona.
+        /// Centrada en el elemento: encima, debajo, por encima del asa de mover o, si no cabe en ninguno, por dentro. Nunca
+        /// sale de la pantalla ni tapa la franja del marco desde la que se redimensiona.
         /// </summary>
         private Rectangle ShapeBarBounds(Rectangle anchor, Size size) {
             Rectangle area = ScreenAreaFor(selection);
             int gap = FrameReach + S(2);
-            int y = anchor.Top - gap - size.Height;
-            shapeBarBelow = y < area.Top;
-            if (shapeBarBelow) {
-                y = anchor.Bottom + gap;
-                if (y + size.Height > area.Bottom) y = Math.Min(anchor.Bottom - gap, area.Bottom) - size.Height;
-            }
             int x = MathUtil.Clamp(anchor.X + (anchor.Width - size.Width) / 2, area.Left, area.Right - size.Width);
-            return new Rectangle(new Point(x, y), size);
+            Rectangle At(int y) => new(new Point(x, y), size);
+
+            Rectangle moveHandle = MoveHandleRect(selection, movePlace);
+            bool Fits(Rectangle r) => r.Top >= area.Top && r.Bottom <= area.Bottom
+                && !new[] { moveHandle, toolbar.Bounds, guidesBar.Bounds }.Any(r.IntersectsWith);
+
+            Rectangle above = At(anchor.Top - gap - size.Height), below = At(anchor.Bottom + gap);
+            Rectangle overHandle = At(Math.Min(anchor.Top - gap, moveHandle.Top - S(6)) - size.Height);
+            Rectangle inside = At(Math.Min(anchor.Bottom - gap, area.Bottom) - size.Height);
+            Rectangle place = new[] { above, below, overHandle }.Where(Fits).DefaultIfEmpty(inside).First();
+            shapeBarBelow = place == below || place == inside;
+            return place;
         }
 
         /// <summary>

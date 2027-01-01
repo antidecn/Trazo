@@ -203,13 +203,13 @@
       <!--
         230 y no 240 como en la app: Windows Installer descarta los colores parecidos al fondo de los diálogos
         de Windows (240, 240, 240) y los pinta en negro.
-        JetBrains Mono, como la aplicación: no está instalada en Windows, la deja disponible installer/titlebar
-        mientras dura el asistente (si no pudiera, Windows usa su fuente por defecto).
+        Onest, como la aplicación: no está instalada en Windows, la deja disponible installer/titlebar mientras dura
+        el asistente (si no pudiera, Windows usa su fuente por defecto).
       -->
-      <TextStyle Id="TrazoBody" FaceName="JetBrains Mono" Size="9" Red="230" Green="230" Blue="230" />
-      <TextStyle Id="TrazoSub" FaceName="JetBrains Mono" Size="9" Red="160" Green="160" Blue="166" />
-      <TextStyle Id="TrazoTitle" FaceName="JetBrains Mono SemiBold" Size="12" Red="255" Green="255" Blue="255" />
-      <TextStyle Id="TrazoHero" FaceName="JetBrains Mono SemiBold" Size="16" Red="255" Green="255" Blue="255" />
+      <TextStyle Id="TrazoBody" FaceName="Onest" Size="9" Red="230" Green="230" Blue="230" />
+      <TextStyle Id="TrazoSub" FaceName="Onest" Size="9" Red="160" Green="160" Blue="166" />
+      <TextStyle Id="TrazoTitle" FaceName="Onest Medium" Size="12" Red="255" Green="255" Blue="255" />
+      <TextStyle Id="TrazoHero" FaceName="Onest Medium" Size="16" Red="255" Green="255" Blue="255" />
       <Property Id="DefaultUIFont" Value="TrazoBody" />
       <Property Id="ErrorDialog" Value="ErrorDlg" />
 

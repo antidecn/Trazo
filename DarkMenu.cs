@@ -37,8 +37,7 @@ namespace Trazo {
                 ShowImageMargin = false,
                 ShowCheckMargin = false,
                 ForeColor = SettingsForm.TextColor,
-                // JetBrains Mono es ancha: algo más pequeña que el texto de las ventanas
-                Font = UiFont.Text(8.5f),
+                Font = UiFont.Text(9f),
             };
             menu.MinimumSize = new Size(Scaled(menu, 150), 0);
             menu.HandleCreated += (_, _) => Ui.StylePopup(menu.Handle);
@@ -146,7 +145,7 @@ namespace Trazo {
 
         /// <summary>
         /// Menú con iconos, marcas y submenús (los de la barra de la captura): lo elegido se señala con un fondo
-        /// gris claro detrás del icono o, si no tiene, con una marca dibujada en claro.
+        /// claro detrás del icono o, si no tiene, de una marca dibujada en oscuro.
         /// </summary>
         private sealed class DropDownRenderer : BaseRenderer {
 
@@ -172,7 +171,7 @@ namespace Trazo {
                 }
                 if (e.Item.Image is Image image) {
                     // El icono va encima del fondo; por eso OnRenderItemImage no lo dibuja en los elementos marcados
-                    g.DrawImage(image, e.ImageRectangle);
+                    Icons.DrawDark(g, image, e.ImageRectangle);
                     return;
                 }
                 float w = r.Width, h = r.Height;
@@ -181,7 +180,7 @@ namespace Trazo {
                     new PointF(r.X + w * 0.44f, r.Y + h * 0.68f),
                     new PointF(r.X + w * 0.73f, r.Y + h * 0.34f),
                 };
-                using var pen = new Pen(Color.White, 1.8f * scale) { StartCap = LineCap.Round, EndCap = LineCap.Round, LineJoin = LineJoin.Round };
+                using var pen = new Pen(SettingsForm.AccentInk, 1.8f * scale) { StartCap = LineCap.Round, EndCap = LineCap.Round, LineJoin = LineJoin.Round };
                 g.DrawLines(pen, check);
             }
 

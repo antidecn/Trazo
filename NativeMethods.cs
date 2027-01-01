@@ -36,12 +36,6 @@ namespace Trazo {
         [DllImport("kernel32.dll")]
         public static extern IntPtr GetCurrentProcess();
 
-        /// <summary>Texto de ayuda en gris dentro de un cuadro de texto vacío.</summary>
-        public const int EM_SETCUEBANNER = 0x1501;
-
-        [DllImport("user32.dll", CharSet = CharSet.Unicode)]
-        public static extern IntPtr SendMessage(IntPtr hWnd, int msg, IntPtr wParam, string lParam);
-
         /// <summary>Espera al siguiente refresco del escritorio: marca el ritmo de las animaciones. 0 si ha esperado.</summary>
         [DllImport("dwmapi.dll")]
         public static extern int DwmFlush();
@@ -168,8 +162,8 @@ namespace Trazo {
     }
 
     /// <summary>
-    /// Cruz de selección: el trazo invierte lo que tiene debajo (como la de Windows) y lleva un
-    /// contorno negro para que se vea también sobre grises, donde el invertido apenas cambia nada.
+    /// Cruceta para elegir la zona: cuatro brazos blancos con filo negro, que se ven sobre cualquier fondo, y el
+    /// centro abierto para no tapar el píxel señalado.
     /// </summary>
     internal sealed class CrossCursor : IDisposable {
 
@@ -177,34 +171,36 @@ namespace Trazo {
         public Cursor Cursor { get; }
 
         public CrossCursor(float scale) {
-            int arm = Math.Max(6, (int)Math.Round(7 * scale));    // largo de cada brazo desde el centro
-            int center = arm + 1;                                  // deja 1 px para el contorno
+            // Distancia del centro a la que empieza y acaba cada brazo
+            int from = Math.Max(4, (int)Math.Round(4 * scale)), to = from + Math.Max(8, (int)Math.Round(8 * scale));
+            int center = to + 1;                                   // deja 1 px para el filo
             // Cursor monocromo: ancho múltiplo de 16 (filas alineadas a 2 bytes)
             int size = (center * 2 + 1 + 15) / 16 * 16;
             int stride = size / 8;
 
-            // Máscara AND arriba y XOR abajo. AND=1/XOR=0: transparente · AND=0/XOR=0: negro · AND=1/XOR=1: invertido
+            // Máscara AND arriba y XOR abajo. AND=1/XOR=0: transparente · AND=0/XOR=0: negro · AND=0/XOR=1: blanco
             var bits = new byte[stride * size * 2];
             for (int i = 0; i < stride * size; i++) bits[i] = 0xFF;
 
-            void Set(int x, int y, bool and, bool xor) {
+            void Set(int x, int y, bool white) {
                 int index = y * stride + x / 8;
                 byte bit = (byte)(0x80 >> (x % 8));
-                if (and) bits[index] |= bit; else bits[index] &= (byte)~bit;
-                int xorIndex = index + stride * size;
-                if (xor) bits[xorIndex] |= bit; else bits[xorIndex] &= (byte)~bit;
+                bits[index] &= (byte)~bit;
+                if (white) bits[index + stride * size] |= bit;
             }
-
-            for (int t = -arm - 1; t <= arm + 1; t++) {
-                for (int o = -1; o <= 1; o++) {
-                    Set(center + t, center + o, false, false);
-                    Set(center + o, center + t, false, false);
+            void Arms(int start, int end, int halfWidth, bool white) {
+                for (int t = start; t <= end; t++) {
+                    for (int o = -halfWidth; o <= halfWidth; o++) {
+                        Set(center + t, center + o, white);
+                        Set(center - t, center + o, white);
+                        Set(center + o, center + t, white);
+                        Set(center + o, center - t, white);
+                    }
                 }
             }
-            for (int t = -arm; t <= arm; t++) {
-                Set(center + t, center, true, true);
-                Set(center, center + t, true, true);
-            }
+            // Primero el filo: los brazos van encima
+            Arms(from - 1, to + 1, 1, white: false);
+            Arms(from, to, 0, white: true);
 
             IntPtr mask = NativeMethods.CreateBitmap(size, size * 2, 1, 1, bits);
             var info = new NativeMethods.IconInfo { fIcon = false, xHotspot = center, yHotspot = center, hbmMask = mask };

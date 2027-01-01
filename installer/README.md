@@ -21,8 +21,8 @@ Genera `installer\bin\x64\Release\Trazo-<versión>.msi`. Antes de empaquetar, pu
 
 Windows Installer no deja cambiar el color de sus controles, así que el asistente no usa los diálogos estándar de WixUI, sino diálogos propios:
 
-- **Fondo:** una imagen ocupa todo el diálogo (oscuro, con la franja de los botones abajo). Los textos van encima, transparentes, con los colores y la tipografía de Trazo (`TextStyle`, JetBrains Mono).
-- **Botones:** son botones con imagen. Las imágenes copian los botones de la configuración de Trazo: el principal en gris claro y los demás en gris oscuro con borde.
+- **Fondo:** una imagen ocupa todo el diálogo (oscuro, con la franja de los botones abajo). Los textos van encima, transparentes, con los colores y la tipografía de Trazo (`TextStyle`, Onest).
+- **Botones:** son botones con imagen. Las imágenes copian los botones de la configuración de Trazo: el principal claro con el texto oscuro y los demás en gris oscuro con borde.
 - **Opciones y casillas:** son pares de botones con imagen, uno elegido y otro sin elegir. Se muestran u ocultan según la propiedad y la cambian al pulsarlos. Así son el tipo de instalación, "Avisarme cuando haya una versión nueva", "Abrir Trazo" y reparar/desinstalar.
 - **Barra de título:** como la de la configuración de Trazo: del color del fondo, sin icono ni título y solo con el botón de cerrar. En la barra de tareas, el isotipo de Trazo. Ver más abajo.
 - **Controles de Windows:** la barra de progreso, el campo de la carpeta, el explorador de carpetas y la lista de programas abiertos no se pueden recolorear.
@@ -40,9 +40,9 @@ Windows Installer no deja cambiar la barra de título de sus diálogos, pero Win
 
 1. Al abrirse el asistente, antes de la primera pantalla, Windows Installer lo ejecuta y espera a que termine.
 2. Se copia a `%TEMP%\TrazoTitleBar\` y arranca esa copia. Windows Installer borra su archivo temporal al acabar la acción, así que no puede seguir en marcha desde ahí.
-3. La copia deja JetBrains Mono disponible para el asistente (Windows Installer solo usa fuentes que conozca el sistema): la registra de forma temporal, sin instalarla, y la quita al terminar.
+3. La copia deja Onest disponible para el asistente (Windows Installer solo usa fuentes que conozca el sistema): la registra de forma temporal, sin instalarla, y la quita al terminar.
 4. Vigila las ventanas nuevas de Windows Installer y, antes de que se vean, les pone los colores, quita el icono, el título y los botones de minimizar y maximizar, y pone el isotipo en la barra de tareas (blanco o negro según su tema). Avisa en cuanto está lista, así la primera pantalla ya sale con la barra y la tipografía de Trazo.
-5. Termina sola cuando se cierra el instalador. La copia (unos 600 KB, con la tipografía) se borra la próxima vez que se abra un instalador de Trazo.
+5. Termina sola cuando se cierra el instalador. La copia (unos 230 KB, con la tipografía) se borra la próxima vez que se abra un instalador de Trazo.
 
 En Windows 11 la barra queda exactamente del color del fondo. En Windows 10 solo se pone en modo oscuro. Si algo fallara, el asistente funciona igual con la barra normal y la fuente por defecto de Windows. En las instalaciones silenciosas (`/qn`) no hay ventanas y no se ejecuta.
 

@@ -17,7 +17,7 @@
     <PlatformTarget>AnyCPU</PlatformTarget>
     <Prefer32Bit>false</Prefer32Bit>
 
-    <Version>1.6.3</Version>
+    <Version>1.6.4</Version>
     <Product>Trazo</Product>
     <Company>Antidecn</Company>
     <Copyright>© 2026 Antidecn. Todos los derechos reservados.</Copyright>
@@ -25,7 +25,7 @@
     <SatelliteResourceLanguages>es</SatelliteResourceLanguages>
 
     <!-- El instalador es un proyecto aparte; assets solo tiene recursos (los que usa la app se incluyen abajo) y herramientas locales -->
-    <DefaultItemExcludes>$(DefaultItemExcludes);installer\**;assets\**</DefaultItemExcludes>
+    <DefaultItemExcludes>$(DefaultItemExcludes);installer\**;assets\**;pruebas\**</DefaultItemExcludes>
   </PropertyGroup>
 
   <PropertyGroup Condition="'$(Configuration)' == 'Release'">
@@ -36,8 +36,9 @@
     <EmbeddedResource Include="TrazoTray.ico" LogicalName="TrazoTray.ico" />
     <EmbeddedResource Include="TrazoTrayBlack.ico" LogicalName="TrazoTrayBlack.ico" />
     <EmbeddedResource Include="TrazoLogotipo.bin" LogicalName="TrazoLogotipo.bin" />
+    <EmbeddedResource Include="assets\Onest-Regular.ttf" LogicalName="Onest-Regular.ttf" />
+    <EmbeddedResource Include="assets\Onest-Medium.ttf" LogicalName="Onest-Medium.ttf" />
     <EmbeddedResource Include="assets\JetBrainsMono-Regular.ttf" LogicalName="JetBrainsMono-Regular.ttf" />
-    <EmbeddedResource Include="assets\JetBrainsMono-SemiBold.ttf" LogicalName="JetBrainsMono-SemiBold.ttf" />
     <!-- Junto al ejecutable: el menú Inicio y "Aplicaciones instaladas" los usan (ver ShellIcons.cs) -->
     <Content Include="TrazoTray.ico;TrazoTrayBlack.ico" CopyToOutputDirectory="PreserveNewest" />
   </ItemGroup>

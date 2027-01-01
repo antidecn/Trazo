@@ -22,10 +22,6 @@ namespace Trazo {
         private const int MagnifierSource = 15;   // píxeles capturados alrededor del cursor
         /// <summary>Píxeles de la lupa por cada píxel de la pantalla: 8 al 100 %, y más con más escala para que no se vea pequeña.</summary>
         private int MagnifierZoom => Math.Max(8, (int)Math.Round(8 * scale));
-        /// <summary>Gris del borde de la barra de herramientas; también el del recuadro de selección.</summary>
-        private static readonly Color EdgeGray = Color.FromArgb(85, 85, 90);
-        /// <summary>Borde fino de la barra de herramientas y la lupa.</summary>
-        private static readonly Color GlassEdge = Color.FromArgb(70, 255, 255, 255);
         private static readonly float[] Widths = { 2, 3, 5, 8 };
 
         // Fuentes habituales de Windows que se ofrecen directamente; el resto, con "Otra fuente…"
@@ -52,11 +48,10 @@ namespace Trazo {
         /// <summary>Botón con el que se elige la zona: el derecho la lleva directamente al lector de texto.</summary>
         private MouseButtons selectButton;
         private Edge resizing;
-        // Botón para mover la zona entera: esquina elegida (0 arriba izq., 1 arriba der., 2 abajo izq., 3 abajo der.)
-        // y si va dentro de la zona porque fuera no cabe
+        // Asa para mover la zona entera; los sitios, en orden de preferencia
+        private enum MovePlace { Above, Below, Right, Left, InsideTop, InsideBottom }
         private bool movingSelection;
-        private int moveCorner;
-        private bool moveInside;
+        private MovePlace movePlace;
         private bool moveHover;
         private Rectangle resizeOrigin;
         private Point resizeStart;
@@ -127,11 +122,11 @@ namespace Trazo {
         // Subrayador: el botón activa la herramienta y la barra del subrayado seleccionado elige el color
         // (los pastel de HighlighterShape.Pastels y, el último, el personalizado)
         private ToolStripButton highlighterButton = null!;
+        /// <summary>Icono del subrayador cuando es la herramienta elegida: oscuro, pero con su franja de color.</summary>
+        private Bitmap? activeHighlighterIcon;
         private int highlighterIndex;
         private Color highlighterCustom;
-        private Bitmap? toolbarBackdrop;
-        private Bitmap? guidesBackdrop;
-        private Bitmap? magnifierCard;
+        private Bitmap? magnifierImage;
         private readonly List<Font> previewFonts = new();
         private readonly int iconSize;
         private readonly Font uiFont;
@@ -156,7 +151,7 @@ namespace Trazo {
             dimmed = CreateDimmed(screenshot);
 
             scale = DeviceDpi / 96f;
-            iconSize = (int)Math.Round(20 * scale);
+            iconSize = (int)Math.Round(24 * scale);
             uiFont = UiFont.Text(9f);
             cards = new CardStyle(scale);
             showGuides = settings.ShowGuides;
@@ -188,7 +183,6 @@ namespace Trazo {
             SetTool(Enum.TryParse(settings.LastTool, out Tool last) && IsDrawingTool(last) ? last : Tool.Arrow);
 
             statusTimer.Tick += (_, _) => ShowStatus(null);
-            frameDashTimer.Tick += (_, _) => AdvanceFrameDash();
             tipTimer.Tick += (_, _) => PlaceTip();
             caretTimer.Tick += (_, _) => {
                 caretVisible = !caretVisible;
@@ -245,19 +239,15 @@ namespace Trazo {
         protected override void Dispose(bool disposing) {
             if (disposing) {
                 statusTimer.Dispose();
-                frameDashTimer.Dispose();
                 tipTimer.Dispose();
                 caretTimer.Dispose();
                 fadeTimer.Dispose();
                 screenshot.Dispose();
                 dimmed.Dispose();
                 mosaic?.Dispose();
-                hintKeyFont?.Dispose();
-                toolbarBackdrop?.Dispose();
-                guidesBackdrop?.Dispose();
-                shapeBarBackdrop?.Dispose();
+                activeHighlighterIcon?.Dispose();
                 DisposeCustomizerImages();
-                magnifierCard?.Dispose();
+                magnifierImage?.Dispose();
                 foreach (Font f in previewFonts) f.Dispose();
                 // Iconos de la barra y de sus desplegables y submenús; los desplegables propios
                 // (DarkMenu.Style) no se liberan solos con su botón. También los de los botones ocultos.
@@ -309,35 +299,80 @@ namespace Trazo {
 
         // ───────────────────────────── Barra de herramientas ─────────────────────────────
 
-        /// <summary>Barra vacía con el aspecto de cristal de Trazo (la de herramientas y la de las guías).</summary>
-        private ToolStrip NewGlassStrip() => new() {
-            Dock = DockStyle.None,
-            GripStyle = ToolStripGripStyle.Hidden,
-            AutoSize = true,
-            CanOverflow = false,
-            // Fondo transparente: el renderizador pinta el efecto cristal y las esquinas redondeadas
-            BackColor = Color.Transparent,
-            Renderer = new GlassToolbarRenderer(this),
-            Font = uiFont,
-            ImageScalingSize = new Size(iconSize, iconSize),
-            // WinForms deja 2 px de más a la derecha de los botones: se compensan a la izquierda para que queden centrados
-            Padding = new Padding(GlassPad + 2, GlassPad, GlassPad, GlassPad),
-            Visible = false,
-            Cursor = Cursors.Default,
-            // Las descripciones las pinta Trazo (CaptureOverlay.Tips.cs)
-            ShowItemToolTips = false,
-        };
+        /// <summary>Barra vacía con el aspecto de Trazo (la de herramientas, la de las guías y la del elemento seleccionado).</summary>
+        private ToolStrip NewBarStrip() {
+            ToolStrip strip = new() {
+                Dock = DockStyle.None,
+                GripStyle = ToolStripGripStyle.Hidden,
+                AutoSize = true,
+                CanOverflow = false,
+                // Fondo transparente: el renderizador pinta la barra con sus esquinas redondeadas
+                BackColor = Color.Transparent,
+                Renderer = new BarRenderer(this),
+                Font = uiFont,
+                ImageScalingSize = new Size(iconSize, iconSize),
+                Padding = BarPadding(BarPad),
+                Visible = false,
+                Cursor = Cursors.Default,
+                // Las descripciones las pinta Trazo (CaptureOverlay.Tips.cs)
+                ShowItemToolTips = false,
+            };
+            RepaintShadowOf(strip);
+            return strip;
+        }
+
+        /// <summary>
+        /// Relleno de una barra para que sus botones queden a <paramref name="pad"/> px de los cuatro lados: a la
+        /// izquierda cuenta el margen de 1 px del botón y a la derecha, los 2 px de más que deja WinForms.
+        /// </summary>
+        private static Padding BarPadding(int pad) => new(pad - 1, pad, pad - 2, pad);
+
+        /// <summary>La sombra de una barra la pinta la captura, por fuera de ella: al moverse o esconderse hay que borrarla.</summary>
+        private void RepaintShadowOf(ToolStrip bar) {
+            Rectangle painted = Rectangle.Empty;
+            void Repaint(object? sender, EventArgs e) {
+                Rectangle now = bar.Visible ? Ui.ShadowBounds(bar.Bounds, scale) : Rectangle.Empty;
+                if (now == painted) return;
+                Invalidate(painted);
+                Invalidate(now);
+                painted = now;
+            }
+            bar.LocationChanged += Repaint;
+            bar.SizeChanged += Repaint;
+            bar.VisibleChanged += Repaint;
+        }
+
+        private void DrawBarShadows(Graphics g) {
+            foreach (ToolStrip bar in new[] { toolbar, guidesBar, shapeBar }) {
+                if (bar.Visible) Ui.DrawShadow(g, bar.Bounds, BarRadius(bar), scale);
+            }
+        }
+
+        private int BarPad => S(6);
+
+        /// <summary>Esquinas concéntricas con las de los botones; la barra del elemento es más compacta.</summary>
+        private int BarRadius(ToolStrip bar) => ButtonRadius + (bar == shapeBar ? BarPad / 2 : BarPad);
 
         /// <summary>
         /// Recuadro aparte, a la izquierda de la barra de herramientas, con el botón de las guías: es un ajuste de la
-        /// captura, no una herramienta, y no se puede quitar ni mover como los botones de la barra.
+        /// captura, no una herramienta, y no se puede quitar ni mover como los botones de la barra. El botón ocupa el
+        /// recuadro entero, que se enciende de una pieza al activarlas.
         /// </summary>
-        private int GlassPad => (int)Math.Round(6 * scale);
-
         private ToolStrip BuildGuidesBar() {
-            ToolStrip strip = NewGlassStrip();
+            ToolStrip strip = NewBarStrip();
             guidesButton = NewIconButton("Guías (Ctrl+R)\nAl mover o redimensionar un elemento, se ajusta al centro y a los bordes\n" +
-                                         "de la zona y de los demás elementos · Alt: mover sin ajustar", GuidesIcon(), ToggleGuides);
+                                         "de la zona y de los demás elementos\nAlt: mover sin ajustar",
+                                         Icons.Create(IconKind.Guides, iconSize, Icons.LightInk), ToggleGuides);
+            guidesButton.Checked = showGuides;
+            guidesButton.AutoSize = false;
+            guidesButton.Margin = Padding.Empty;
+            guidesButton.Size = GuidesBoxSize;
+            strip.AutoSize = false;
+            strip.Padding = Padding.Empty;
+            strip.Size = GuidesBoxSize;
+            // El resaltado es el fondo de la barra, no el del botón
+            guidesButton.MouseEnter += (_, _) => strip.Invalidate();
+            guidesButton.MouseLeave += (_, _) => strip.Invalidate();
             AttachTip(guidesButton);
             strip.Items.Add(guidesButton);
             return strip;
@@ -350,21 +385,15 @@ namespace Trazo {
                 Image = image,
                 ToolTipText = tip,
                 AutoToolTip = false,
-                Padding = new Padding(S(4)),
+                Padding = new Padding(ButtonPad),
                 Margin = new Padding(1, 0, 1, 0),
             };
             button.Click += (_, _) => onClick();
             return button;
         }
 
-        /// <summary>Gris de los iconos apagados: el de las guías cuando están desactivadas.</summary>
-        private static readonly Color DimInk = Color.FromArgb(115, 115, 122);
-
-        /// <summary>El imán de las guías: blanco si están activadas y gris oscuro si no.</summary>
-        private Bitmap GuidesIcon() => Icons.Create(IconKind.Guides, iconSize, showGuides ? Icons.LightInk : DimInk);
-
         private ToolStrip BuildToolbar() {
-            ToolStrip strip = NewGlassStrip();
+            ToolStrip strip = NewBarStrip();
 
             // Cada botón se registra con su clave; ApplyToolbarLayout los coloca en el orden del usuario
             T Add<T>(string key, T item) where T : ToolStripItem {
@@ -380,7 +409,7 @@ namespace Trazo {
 
             // Botón de herramienta con desplegable: activa la herramienta y, si ya está activa, abre el desplegable
             ToolStripSplitButton SplitTool(string key, string tip, Action select) {
-                int pad = (int)Math.Round(4 * scale);
+                int pad = ButtonPad;
                 var b = new ToolStripSplitButton {
                     DisplayStyle = ToolStripItemDisplayStyle.Image,
                     ToolTipText = tip,
@@ -400,9 +429,9 @@ namespace Trazo {
             AddTool(Tool.Rectangle, IconKind.Rectangle, "Rectángulo (R)\nMayús: cuadrado");
             AddTool(Tool.Ellipse, IconKind.Ellipse, "Elipse (E)\nMayús: círculo");
             // El botón vuelve a la última flecha usada; el desplegable elige entre las tres
-            arrowButton = SplitTool("Arrows", "Flechas\nFlecha (A) · Mayús: horizontal / vertical\n" +
+            arrowButton = SplitTool("Arrows", "Flechas\nFlecha (A), con Mayús horizontal o vertical\n" +
                                     "Pintar flecha (F): dibuja el recorrido a mano y Trazo lo endereza\n" +
-                                    "F otra vez: recto / redondeado · Mayús: sin diagonales", () => SetTool(arrowTool));
+                                    "F otra vez: recto o redondeado\nMayús: sin diagonales", () => SetTool(arrowTool));
             var simple = new ToolStripMenuItem("Flecha", Icons.Create(IconKind.Arrow, iconSize, Icons.LightInk)) { Tag = ArrowMode.Simple };
             simple.Click += (_, _) => SetTool(Tool.Arrow);
             arrowButton.DropDownItems.Add(simple);
@@ -421,11 +450,11 @@ namespace Trazo {
             UpdateArrowButton();
             AddTool(Tool.Line, IconKind.Line, "Línea (L)\nMayús: horizontal / vertical");
             // Su icono lleva el color con el que se subraya; el color se cambia en la barra del subrayado seleccionado
-            highlighterButton = Add("Highlighter", NewIconButton("Subrayador (H)\nA mano alzada · Mayús: recto\nH otra vez: siguiente color",
+            highlighterButton = Add("Highlighter", NewIconButton("Subrayador (H)\nA mano alzada, con Mayús recto\nH otra vez: siguiente color",
                                                                  null, () => SetTool(Tool.Highlighter)));
             toolButtons[Tool.Highlighter] = highlighterButton;
             UpdateHighlighterButton();
-            AddTool(Tool.Text, IconKind.Text, "Texto (T)\nIntro: aceptar · Mayús+Intro: nueva línea\nDoble clic en un texto seleccionado para editarlo");
+            AddTool(Tool.Text, IconKind.Text, "Texto (T)\nIntro: aceptar\nMayús+Intro: nueva línea\nDoble clic en un texto seleccionado para editarlo");
 
             AddTool(Tool.Pixelate, IconKind.Pixelate, "Pixelar (P)\nOculta lo que hay debajo de la zona");
             AddTool(Tool.Picker, IconKind.Picker, "Cuentagotas (I)\nCopia el color de un píxel");
@@ -436,14 +465,13 @@ namespace Trazo {
             IconButton("Close", IconKind.Close, "Cerrar sin guardar (Esc)", Close);
 
             // Tres puntos estrechos y sin escalar, siempre al final: ponen la barra en modo edición
-            int dotsPad = (int)Math.Round(4 * scale), dotsSide = (int)Math.Round(2 * scale);
             customizeButton = new ToolStripButton {
                 DisplayStyle = ToolStripItemDisplayStyle.Image,
                 Image = Icons.MoreDots(iconSize, Icons.LightInk),
                 ImageScaling = ToolStripItemImageScaling.None,
                 ToolTipText = "Personalizar la barra\nOrdenar, ocultar botones y añadir separadores",
                 AutoToolTip = false,
-                Padding = new Padding(dotsSide, dotsPad, dotsSide, dotsPad),
+                Padding = new Padding(ButtonPad),
                 Margin = new Padding(1, 0, 0, 0),
             };
             customizeButton.Click += (_, _) => StartCustomizing();
@@ -554,15 +582,18 @@ namespace Trazo {
         /// <summary>El icono del botón lleva el color con el que se subraya.</summary>
         private void UpdateHighlighterButton() {
             highlighterButton.Image?.Dispose();
-            highlighterButton.Image = Icons.Highlighter(HighlighterColor, iconSize, Icons.LightInk);
+            highlighterButton.Image = Icons.Highlighter(HighlighterColor, iconSize, onLight: false);
+            activeHighlighterIcon?.Dispose();
+            activeHighlighterIcon = Icons.Highlighter(HighlighterColor, iconSize, onLight: true);
         }
 
         private enum ArrowMode { Simple, Straight, Rounded }
 
         private ArrowMode CurrentArrowMode => arrowTool == Tool.Arrow ? ArrowMode.Simple : pathRounded ? ArrowMode.Rounded : ArrowMode.Straight;
 
-        /// <summary>Si la herramienta del botón con desplegable (el de las flechas) es la elegida.</summary>
-        private bool IsActive(ToolStripSplitButton button) => button == arrowButton && tool is Tool.Arrow or Tool.PathArrow;
+        /// <summary>Si un botón de las barras está activo: la herramienta elegida o las guías.</summary>
+        private bool IsActive(ToolStripItem item) =>
+            item == arrowButton ? tool is Tool.Arrow or Tool.PathArrow : item is ToolStripButton { Checked: true };
 
         /// <summary>El icono del botón de flechas es el de la última flecha usada, que queda marcada en el desplegable.</summary>
         private void UpdateArrowButton() {
@@ -688,7 +719,7 @@ namespace Trazo {
             }
             UpdateTextControls();
             Cursor = ToolCursor;
-            Invalidate(MagnifierRect(mouse));
+            Invalidate(MagnifierBounds(mouse));
         }
 
         private Cursor ToolCursor => phase == Phase.Selecting ? crossCursor.Cursor
@@ -702,10 +733,8 @@ namespace Trazo {
 
         private void PositionToolbar() {
             (toolbar.Bounds, guidesBar.Bounds) = ToolbarsBounds();
-            toolbarBackdrop?.Dispose();
-            toolbarBackdrop = CreateBlurredBackdrop(toolbar.Bounds);
-            guidesBackdrop?.Dispose();
-            guidesBackdrop = CreateBlurredBackdrop(guidesBar.Bounds);
+            // Antes de mostrar las barras: la del elemento seleccionado lo esquiva
+            PlaceMoveHandle();
         }
 
         /// <summary>Las dos barras se muestran y ocultan a la vez; la del elemento seleccionado, con ellas.</summary>
@@ -717,166 +746,134 @@ namespace Trazo {
             }
         }
 
-        /// <summary>Fondo difuminado de cada barra de cristal.</summary>
-        private Bitmap? BackdropFor(ToolStrip bar) =>
-            bar == guidesBar ? guidesBackdrop : bar == shapeBar ? shapeBarBackdrop : toolbarBackdrop;
-
         /// <summary>
         /// El recuadro de las guías y, a su derecha con un hueco, la barra de herramientas: se colocan como un solo bloque
         /// (debajo de la zona y alineado a su derecha, o encima si no cabe).
         /// </summary>
         private (Rectangle toolbar, Rectangle guides) ToolbarsBounds() {
-            Size main = toolbar.PreferredSize, side = guidesBar.PreferredSize;
-            Rectangle all = ToolbarBounds(new Size(side.Width + ToolbarGap + main.Width, Math.Max(main.Height, side.Height)));
+            Size main = toolbar.PreferredSize;
+            Rectangle all = ToolbarBounds(new Size(GuidesBoxSize.Width + ToolbarGap + main.Width, main.Height));
             var bar = new Rectangle(all.Right - main.Width, all.Y, main.Width, main.Height);
             return (bar, GuidesBoxLeftOf(bar));
         }
 
-        private int ToolbarGap => (int)Math.Round(8 * scale);
+        /// <summary>Hueco entre las barras, y entre ellas y la zona.</summary>
+        private int ToolbarGap => S(8);
 
         /// <summary>Sitio del recuadro de las guías junto a una barra en esa posición (también mientras se anima el modo edición).</summary>
-        private Rectangle GuidesBoxLeftOf(Rectangle bar) {
-            Size side = guidesBar.PreferredSize;
-            return new Rectangle(bar.X - ToolbarGap - side.Width, bar.Y, side.Width, side.Height);
-        }
+        private Rectangle GuidesBoxLeftOf(Rectangle bar) =>
+            new(new Point(bar.X - ToolbarGap - GuidesBoxSize.Width, bar.Y), GuidesBoxSize);
+
+        /// <summary>Cuadrado y con el alto de la barra de herramientas.</summary>
+        private Size GuidesBoxSize => new(toolbar.PreferredSize.Height, toolbar.PreferredSize.Height);
+
+        /// <summary>Color del recuadro de las guías: claro si están activadas y distinto al pasar por encima y al pulsarlo.</summary>
+        private Color GuidesBack(bool hover = false, bool pressed = false) =>
+            SettingsForm.DarkButton.FaceColor(showGuides, hover, pressed, rest: CardStyle.Back);
 
         /// <summary>Sitio de una barra de ese tamaño: debajo de la zona y alineada a su derecha, o encima si no cabe.</summary>
         private Rectangle ToolbarBounds(Size size) {
             Rectangle area = ScreenAreaFor(selection);
             int x = selection.Right - size.Width;
-            int y = selection.Bottom + 6;
-            if (y + size.Height > area.Bottom) y = selection.Top - size.Height - 6;
-            if (y < area.Top) y = selection.Bottom - size.Height - 6;
+            int y = selection.Bottom + ToolbarGap;
+            if (y + size.Height > area.Bottom) y = selection.Top - size.Height - ToolbarGap;
+            if (y < area.Top) y = selection.Bottom - size.Height - ToolbarGap;
 
             x = Math.Max(area.Left, Math.Min(x, area.Right - size.Width));
             y = Math.Max(area.Top, Math.Min(y, area.Bottom - size.Height));
             return new Rectangle(new Point(x, y), size);
         }
 
-        /// <summary>
-        /// Fondo de cristal de las barras: lo de detrás difuminado, un velo oscuro translúcido (más opaco cuanto mayor
-        /// es <paramref name="veil"/>), esquinas redondeadas y un borde fino. El fondo difuminado va en <paramref name="backdropAt"/>
-        /// (por defecto, en la esquina de la barra).
-        /// </summary>
-        private void DrawGlass(Graphics g, Rectangle bounds, Bitmap? backdrop, int veil, Pen edge, Point? backdropAt = null) {
+        private int ButtonRadius => S(6);
+        private int ButtonPad => S(2);
+
+        /// <summary>Fondo redondeado que resalta un botón de las barras.</summary>
+        private void DrawButtonHighlight(Graphics g, Rectangle r, Color color) {
+            if (color.A == 0) return;
             g.SmoothingMode = SmoothingMode.AntiAlias;
-            var r = new Rectangle(bounds.X, bounds.Y, bounds.Width - 1, bounds.Height - 1);
-            using GraphicsPath path = Ui.RoundedRect(r, (int)Math.Round(12 * scale));
-            if (backdrop != null) {
-                GraphicsState state = g.Save();
-                g.SetClip(path, CombineMode.Intersect);
-                Point at = backdropAt ?? bounds.Location;
-                g.DrawImageUnscaled(backdrop, at.X, at.Y);
-                g.Restore(state);
-            }
-            using (var brush = new SolidBrush(Color.FromArgb(veil, 18, 18, 20))) g.FillPath(brush, path);
-            g.DrawPath(edge, path);
+            using GraphicsPath path = Ui.RoundedRect(r, ButtonRadius);
+            using var brush = new SolidBrush(color);
+            g.FillPath(brush, path);
         }
 
-        /// <summary>La captura (oscurecida fuera de la zona) que hay en <paramref name="r"/>, pintada desde el origen de <paramref name="g"/>.</summary>
-        private void DrawScreenBehind(Graphics g, Rectangle r) {
-            g.DrawImage(dimmed, new Rectangle(0, 0, r.Width, r.Height), r, GraphicsUnit.Pixel);
-            Rectangle bright = Rectangle.Intersect(r, selection);
-            if (bright.IsEmpty) return;
-            var dest = bright;
-            dest.Offset(-r.X, -r.Y);
-            g.DrawImage(screenshot, dest, bright, GraphicsUnit.Pixel);
-        }
-
-        /// <summary>
-        /// Lo que hay detrás de la barra, difuminado, para el efecto cristal. Se calcula una sola vez
-        /// al colocar la barra: reducir la imagen 10 veces y volver a ampliarla la desenfoca casi gratis.
-        /// </summary>
-        private Bitmap CreateBlurredBackdrop(Rectangle r) {
-            using var behind = new Bitmap(r.Width, r.Height, PixelFormat.Format32bppPArgb);
-            using (var g = Graphics.FromImage(behind)) DrawScreenBehind(g, r);
-
-            int sw = Math.Max(1, r.Width / 10), sh = Math.Max(1, r.Height / 10);
-            using var small = new Bitmap(sw, sh, PixelFormat.Format32bppPArgb);
-            using (var g = Graphics.FromImage(small)) {
-                g.InterpolationMode = InterpolationMode.HighQualityBilinear;
-                g.DrawImage(behind, 0, 0, sw, sh);
-            }
-
-            var result = new Bitmap(r.Width, r.Height, PixelFormat.Format32bppPArgb);
-            using (var g = Graphics.FromImage(result))
-            using (var attrs = new ImageAttributes()) {
-                attrs.SetWrapMode(WrapMode.TileFlipXY);
-                g.InterpolationMode = InterpolationMode.HighQualityBilinear;
-                g.PixelOffsetMode = PixelOffsetMode.HighQuality;
-                g.DrawImage(small, new Rectangle(0, 0, r.Width, r.Height), 0, 0, sw, sh, GraphicsUnit.Pixel, attrs);
-            }
-            return result;
+        /// <summary>Icono de un botón activo, en oscuro sobre su resaltado claro.</summary>
+        private void DrawActiveIcon(Graphics g, ToolStripItem item, Rectangle dest) {
+            if (item == highlighterButton) g.DrawImage(activeHighlighterIcon!, dest);
+            else Icons.DrawDark(g, item.Image, dest);
         }
 
         protected override void OnInvalidated(InvalidateEventArgs e) {
             base.OnInvalidated(e);
-            // Las barras pintan lo que tienen detrás (esquinas transparentes): se repintan si eso cambia
+            // Lo de detrás de las barras solo asoma por sus esquinas: se repintan si eso cambia
             foreach (ToolStrip bar in new[] { toolbar, guidesBar, shapeBar }) {
-                if (bar is { Visible: true } && e.InvalidRect.IntersectsWith(bar.Bounds)) bar.Invalidate();
+                if (bar is not { Visible: true } || !e.InvalidRect.IntersectsWith(bar.Bounds)) continue;
+                int size = BarRadius(bar) + 1, right = bar.Width - size, bottom = bar.Height - size;
+                foreach (Point corner in new[] { Point.Empty, new Point(right, 0), new Point(0, bottom), new Point(right, bottom) }) {
+                    bar.Invalidate(new Rectangle(corner, new Size(size, size)));
+                }
             }
         }
 
         /// <summary>
-        /// Barra con aspecto de cristal: fondo difuminado con un velo gris translúcido, esquinas redondeadas
-        /// y botones con resaltado suave. Los desplegables usan el estilo de <see cref="DarkMenu.Style"/>.
+        /// Barra oscura con esquinas redondeadas y botones con resaltado suave. Los desplegables usan el estilo de <see cref="DarkMenu.Style"/>.
         /// </summary>
-        private sealed class GlassToolbarRenderer : ToolStripProfessionalRenderer {
+        private sealed class BarRenderer : ToolStripProfessionalRenderer {
 
             private readonly CaptureOverlay owner;
 
-            public GlassToolbarRenderer(CaptureOverlay owner) {
+            public BarRenderer(CaptureOverlay owner) {
                 this.owner = owner;
                 RoundedEdges = false;
             }
 
             protected override void OnRenderToolStripBackground(ToolStripRenderEventArgs e) {
-                using var edge = new Pen(GlassEdge, 1f);
-                owner.DrawGlass(e.Graphics, new Rectangle(Point.Empty, e.ToolStrip.Size),
-                    owner.BackdropFor(e.ToolStrip), 205, edge);
+                bool guides = e.ToolStrip == owner.guidesBar;
+                Ui.FillRounded(e.Graphics, new Rectangle(Point.Empty, e.ToolStrip.Size), owner.BarRadius(e.ToolStrip),
+                               guides ? owner.GuidesBack(owner.guidesButton.Selected, owner.guidesButton.Pressed) : CardStyle.Back);
             }
 
             protected override void OnRenderToolStripBorder(ToolStripRenderEventArgs e) {
-                // El borde ya va en el fondo, redondeado
+                // Sin borde: las separa su sombra
             }
 
             protected override void OnRenderButtonBackground(ToolStripItemRenderEventArgs e) {
-                var button = (ToolStripButton)e.Item;
-                DrawHighlight(e.Graphics, e.Item, button.Pressed, button.Checked);
+                DrawHighlight(e.Graphics, e.Item, e.Item.Pressed);
             }
 
             protected override void OnRenderDropDownButtonBackground(ToolStripItemRenderEventArgs e) =>
-                DrawHighlight(e.Graphics, e.Item, e.Item.Pressed, active: false);
+                DrawHighlight(e.Graphics, e.Item, e.Item.Pressed);
 
             protected override void OnRenderSplitButtonBackground(ToolStripItemRenderEventArgs e) {
                 var button = (ToolStripSplitButton)e.Item;
-                DrawHighlight(e.Graphics, e.Item, button.ButtonPressed || button.DropDownButtonPressed, owner.IsActive(button));
+                DrawHighlight(e.Graphics, e.Item, button.ButtonPressed || button.DropDownButtonPressed);
                 // Un poco a la izquierda del centro de su zona, para que quede pegada al icono
                 Rectangle arrowBounds = button.DropDownButtonBounds;
                 arrowBounds.Offset(-(int)Math.Round(2 * owner.scale), 0);
                 DrawArrow(new ToolStripArrowRenderEventArgs(e.Graphics, button, arrowBounds, Icons.LightInk, ArrowDirection.Down));
             }
 
-            /// <summary>Velo blanco redondeado: más intenso al pulsar, medio en la herramienta activa y suave al pasar por encima.</summary>
-            private void DrawHighlight(Graphics g, ToolStripItem item, bool pressed, bool active) {
-                int alpha = pressed ? 75 : active ? 60 : item.Selected ? 35 : 0;
-                if (alpha == 0) return;
-                g.SmoothingMode = SmoothingMode.AntiAlias;
-                var r = new Rectangle(0, 0, item.Width - 1, item.Height - 1);
-                using GraphicsPath path = Ui.RoundedRect(r, (int)Math.Round(6 * owner.scale));
-                using var brush = new SolidBrush(Color.FromArgb(alpha, 255, 255, 255));
-                g.FillPath(brush, path);
+            protected override void OnRenderItemImage(ToolStripItemImageRenderEventArgs e) {
+                if (owner.IsActive(e.Item)) owner.DrawActiveIcon(e.Graphics, e.Item, e.ImageRectangle);
+                else base.OnRenderItemImage(e);
             }
 
-            protected override void OnRenderSeparator(ToolStripSeparatorRenderEventArgs e) {
-                int x = e.Item.Width / 2;
-                int margin = e.Item.Height / 4;
-                using var pen = new Pen(Color.FromArgb(70, 255, 255, 255), 1f);
-                e.Graphics.DrawLine(pen, x, margin, x, e.Item.Height - margin);
+            /// <summary>Lo activo, en claro, que se apaga un poco al pulsar; lo demás, con un velo blanco más intenso al pulsar que al pasar por encima.</summary>
+            private void DrawHighlight(Graphics g, ToolStripItem item, bool pressed) {
+                // El de las guías se resalta con todo su recuadro
+                if (item == owner.guidesButton) return;
+                Color color = owner.IsActive(item)
+                    ? SettingsForm.DarkButton.FaceColor(primary: true, item.Selected, pressed)
+                    : Color.FromArgb(pressed ? 75 : item.Selected ? 35 : 0, Color.White);
+                owner.DrawButtonHighlight(g, new Rectangle(0, 0, item.Width - 1, item.Height - 1), color);
             }
+
+            protected override void OnRenderSeparator(ToolStripSeparatorRenderEventArgs e) =>
+                DrawSeparatorLine(e.Graphics, e.Item.Width / 2, 0, e.Item.Height, 1);
 
             protected override void OnRenderArrow(ToolStripArrowRenderEventArgs e) {
-                e.ArrowColor = Icons.LightInk;
+                e.ArrowColor = owner.IsActive(e.Item) ? Icons.DarkInk : Icons.LightInk;
+                // El suavizado que deje el botón anterior la emborronaría
+                e.Graphics.SmoothingMode = SmoothingMode.None;
                 base.OnRenderArrow(e);
             }
         }
@@ -912,8 +909,9 @@ namespace Trazo {
 
             if (!selection.IsEmpty) {
                 g.SmoothingMode = SmoothingMode.AntiAlias;
-                g.TextRenderingHint = TextRenderingHint.AntiAlias;
                 GraphicsState state = g.Save();
+                // Solo para las figuras: a los avisos y las medidas, que pinta Windows, este suavizado los engorda
+                g.TextRenderingHint = TextRenderingHint.AntiAlias;
                 g.SetClip(selection);
                 // Solo las figuras que tocan la parte que se repinta (con la que se está dibujando en su sitio)
                 foreach (Shape s in PaintOrder(drawing == null ? shapes : shapes.Append(drawing))) {
@@ -926,7 +924,7 @@ namespace Trazo {
                 if (editingText != null && textEditor != null) DrawCaret(g, editingText, textEditor.SelectionStart);
 
                 // El borde de la zona y sus escuadras solo si se repinta algo de su franja: dibujarlos crea pinceles
-                // y trazados, y la mayoría de repintados (mover un elemento, la línea del marco) caen dentro de la zona
+                // y trazados, y la mayoría de repintados (mover un elemento) caen dentro de la zona
                 if (TouchesSelectionEdge(clip)) {
                     DrawSelectionFrame(g);
                     if (phase == Phase.Editing) DrawSelectionHandles(g);
@@ -937,11 +935,13 @@ namespace Trazo {
                 if (phase == Phase.Selecting || resizing != Edge.None) DrawSizeLabel(g);
             }
 
+            DrawBarShadows(g);
+            bool Touches(Rectangle card) => clip.IntersectsWith(Ui.ShadowBounds(card, scale));
+            if (!hintRect.IsEmpty && Touches(hintRect)) DrawHint(g);
             // La lupa del cuentagotas pasa por encima del recordatorio
-            if (!hintRect.IsEmpty) DrawHint(g);
             if (ShowMagnifier) DrawMagnifier(g);
-            if (ocrText != null) DrawOcrPreview(g);
-            if (status != null) DrawStatus(g);
+            if (ocrText != null && Touches(ocrRect)) DrawOcrPreview(g);
+            if (status != null && Touches(statusRect)) DrawStatus(g);
             if (customizing) DrawCustomizer(g);
             DrawTip(g);
         }
@@ -951,7 +951,7 @@ namespace Trazo {
 
         /// <summary>
         /// Si <paramref name="clip"/> toca la franja del borde de la zona: el borde, sus esquinas redondeadas y las
-        /// escuadras (de 3 px con sombra) no se salen de unos pocos píxeles a cada lado de él.
+        /// escuadras (de 3 px con contorno) no se salen de unos pocos píxeles a cada lado de él.
         /// </summary>
         private bool TouchesSelectionEdge(Rectangle clip) {
             int band = S(5) + 2;
@@ -962,16 +962,10 @@ namespace Trazo {
         /// <summary>Borde redondeado de la zona; fuera de la curva se vuelve a pintar la pantalla oscurecida.</summary>
         private void DrawSelectionFrame(Graphics g) {
             int radius = SelectionRadius;
-            using var border = new Pen(EdgeGray, 1);
-            if (radius < 1) {
-                g.SmoothingMode = SmoothingMode.None;
-                g.DrawRectangle(border, selection.X, selection.Y, selection.Width - 1, selection.Height - 1);
-                return;
-            }
-
             g.SmoothingMode = SmoothingMode.AntiAlias;
             using GraphicsPath rounded = Ui.RoundedRect(new Rectangle(selection.X, selection.Y, selection.Width - 1, selection.Height - 1), radius);
-            using (var ring = new GraphicsPath(FillMode.Alternate)) {
+            if (radius >= 1) {
+                using var ring = new GraphicsPath(FillMode.Alternate);
                 ring.AddRectangle(new RectangleF(selection.X - 0.5f, selection.Y - 0.5f, selection.Width, selection.Height));
                 ring.AddPath(rounded, false);
 
@@ -990,11 +984,18 @@ namespace Trazo {
                 }
                 g.Restore(state);
             }
-            g.DrawPath(border, rounded);
+            // Filo oscuro por fuera y línea clara sobre el borde, apoyada en otra oscura: se ve sobre cualquier fondo
+            using (GraphicsPath outside = Ui.RoundedRect(new Rectangle(selection.X - 1, selection.Y - 1, selection.Width + 1, selection.Height + 1), radius + 1))
+            using (var outline = new Pen(HandleOutline, 1)) {
+                g.DrawPath(outline, outside);
+            }
+            using (var under = new Pen(Color.FromArgb(90, 0, 0, 0), 1)) g.DrawPath(under, rounded);
+            using var line = new Pen(Color.FromArgb(153, 255, 255, 255), 1);
+            g.DrawPath(line, rounded);
         }
 
         private Rectangle SizeLabelRect(Rectangle sel) {
-            Size size = TextRenderer.MeasureText($"{sel.Width} × {sel.Height}", cards.Label);
+            Size size = TextRenderer.MeasureText($"{sel.Width} × {sel.Height}", cards.Data);
             var r = new Rectangle(sel.X, sel.Y - size.Height - 8, size.Width + 10, size.Height + 4);
             if (r.Y < ScreenAreaFor(sel).Top) r.Y = sel.Y + 4;
             return r;
@@ -1002,90 +1003,90 @@ namespace Trazo {
 
         private void DrawSizeLabel(Graphics g) {
             Rectangle r = SizeLabelRect(selection);
-            g.SmoothingMode = SmoothingMode.AntiAlias;
-            using var back = new SolidBrush(Color.FromArgb(210, 20, 20, 20));
-            using GraphicsPath path = Ui.RoundedRect(r, Math.Min((int)Math.Round(5 * scale), r.Height / 2));
-            g.FillPath(back, path);
-            TextRenderer.DrawText(g, $"{selection.Width} × {selection.Height}", cards.Label, r, Color.White,
+            Ui.FillRounded(g, r, Math.Min(S(5), r.Height / 2), Color.FromArgb(210, 20, 20, 20));
+            TextRenderer.DrawText(g, $"{selection.Width} × {selection.Height}", cards.Data, r, Color.White,
                 TextFormatFlags.HorizontalCenter | TextFormatFlags.VerticalCenter);
         }
 
         private bool ShowMagnifier => tool == Tool.Picker && phase == Phase.Editing || phase == Phase.Selecting;
 
+        /// <summary>Lado de la imagen ampliada y marco de la tarjeta que la rodea.</summary>
+        private int MagnifierSize => MagnifierSource * MagnifierZoom;
+        private int MagnifierPad => S(6);
+
+        /// <summary>Tarjeta de la lupa: abajo a la derecha del cursor o, si no cabe en la pantalla, al otro lado.</summary>
         private Rectangle MagnifierRect(Point p) {
-            int size = MagnifierSource * MagnifierZoom;
-            var r = new Rectangle(p.X + 20, p.Y + 20, size, size + MagnifierLabelHeight);
+            var r = new Rectangle(p.X + 20, p.Y + 20, MagnifierSize + MagnifierPad * 2, MagnifierPad + MagnifierSize + MagnifierFootHeight);
             Rectangle area = ScreenAreaFor(new Rectangle(p, new Size(1, 1)));
             if (r.Right > area.Right) r.X = p.X - 20 - r.Width;
             if (r.Bottom > area.Bottom) r.Y = p.Y - 20 - r.Height;
-            r.Inflate(2, 2);
             return r;
         }
 
-        private int MagnifierRadius => (int)Math.Round(8 * scale);
+        /// <summary>Lo que ocupa la lupa con su sombra.</summary>
+        private Rectangle MagnifierBounds(Point p) => Ui.ShadowBounds(MagnifierRect(p), scale);
 
-        /// <summary>Pie de la lupa, con el código del color.</summary>
-        private int MagnifierLabelHeight => TextRenderer.MeasureText("0", cards.Label).Height + S(8);
+        /// <summary>Pie de la lupa, con la muestra y el código del color.</summary>
+        private int MagnifierFootHeight => TextRenderer.MeasureText("0", cards.Data).Height + S(10);
 
         private void DrawMagnifier(Graphics g) {
             if (!ClientRectangle.Contains(mouse)) return;
-            Rectangle outer = MagnifierRect(mouse);
-            int size = MagnifierSource * MagnifierZoom;
-            int labelHeight = MagnifierLabelHeight;
-            var card = new Rectangle(outer.X + 2, outer.Y + 2, size, size + labelHeight);
-            var src = new Rectangle(mouse.X - MagnifierSource / 2, mouse.Y - MagnifierSource / 2, MagnifierSource, MagnifierSource);
-
-            int radius = MagnifierRadius;
+            Rectangle card = MagnifierRect(mouse);
+            if (!g.IsVisible(Ui.ShadowBounds(card, scale))) return;
+            Color color = PixelAt(mouse);
+            DrawCard(g, card, S(12));
 
             // Se compone en un mapa de bits y se pinta con un pincel de textura para que las esquinas salgan suavizadas
-            magnifierCard ??= new Bitmap(card.Width, card.Height, PixelFormat.Format32bppPArgb);
-            using (Graphics cg = Graphics.FromImage(magnifierCard)) {
-                cg.Clear(Color.Black);
-                cg.InterpolationMode = InterpolationMode.NearestNeighbor;
-                cg.PixelOffsetMode = PixelOffsetMode.Half;
-                cg.DrawImage(screenshot, new Rectangle(0, 0, size, size), src, GraphicsUnit.Pixel);
-                cg.PixelOffsetMode = PixelOffsetMode.Default;
-
-                var center = new Rectangle(MagnifierSource / 2 * MagnifierZoom, MagnifierSource / 2 * MagnifierZoom,
-                    MagnifierZoom, MagnifierZoom);
-                cg.DrawRectangle(Pens.White, center);
-
-                TextRenderer.DrawText(cg, Ui.ToHex(PixelAt(mouse)), cards.Label, new Rectangle(0, size, size, labelHeight),
-                    Color.White, Color.Black, TextFormatFlags.HorizontalCenter | TextFormatFlags.VerticalCenter | TextFormatFlags.NoPadding);
+            int size = MagnifierSize;
+            magnifierImage ??= new Bitmap(size, size, PixelFormat.Format32bppPArgb);
+            using (Graphics ig = Graphics.FromImage(magnifierImage)) {
+                var src = new Rectangle(mouse.X - MagnifierSource / 2, mouse.Y - MagnifierSource / 2, MagnifierSource, MagnifierSource);
+                ig.Clear(Color.Black);
+                ig.InterpolationMode = InterpolationMode.NearestNeighbor;
+                ig.PixelOffsetMode = PixelOffsetMode.Half;
+                ig.DrawImage(screenshot, new Rectangle(0, 0, size, size), src, GraphicsUnit.Pixel);
+                ig.PixelOffsetMode = PixelOffsetMode.Default;
+                DrawMagnifierMark(ig, color);
+            }
+            var image = new Rectangle(card.X + MagnifierPad, card.Y + MagnifierPad, size, size);
+            using (var texture = new TextureBrush(magnifierImage))
+            using (GraphicsPath path = Ui.RoundedRect(image, S(6))) {
+                texture.TranslateTransform(image.X, image.Y);
+                g.SmoothingMode = SmoothingMode.AntiAlias;
+                g.PixelOffsetMode = PixelOffsetMode.Half;
+                g.FillPath(texture, path);
+                g.PixelOffsetMode = PixelOffsetMode.Default;
             }
 
-            using var texture = new TextureBrush(magnifierCard);
-            texture.TranslateTransform(card.X, card.Y);
-            using GraphicsPath path = Ui.RoundedRect(card, radius);
-            g.SmoothingMode = SmoothingMode.AntiAlias;
-            g.PixelOffsetMode = PixelOffsetMode.Half;
-            g.FillPath(texture, path);
-            g.PixelOffsetMode = PixelOffsetMode.Default;
-
-            // Borde fino que contrasta con lo que hay debajo: claro sobre zonas oscuras y oscuro sobre zonas claras
-            using GraphicsPath edgePath = Ui.RoundedRect(new Rectangle(card.X, card.Y, card.Width - 1, card.Height - 1), radius);
-            using var edge = new Pen(EdgeColorUnder(card), 1f);
-            g.DrawPath(edge, edgePath);
+            // Muestra y código, centrados juntos en el pie
+            string hex = Ui.ToHex(color);
+            const TextFormatFlags flags = TextFormatFlags.VerticalCenter | TextFormatFlags.NoPadding;
+            int swatch = S(14), gap = S(6);
+            int textWidth = TextRenderer.MeasureText(g, hex, cards.Data, Size.Empty, flags).Width;
+            var foot = new Rectangle(card.X + (card.Width - swatch - gap - textWidth) / 2, image.Bottom, swatch + gap + textWidth, card.Bottom - image.Bottom);
+            Ui.DrawSwatch(g, new Rectangle(foot.X, foot.Y + (foot.Height - swatch) / 2, swatch, swatch), color, chosen: false, hover: false, scale, radius: 3);
+            TextRenderer.DrawText(g, hex, cards.Data, new Rectangle(foot.X + swatch + gap, foot.Y, textWidth, foot.Height), Icons.LightInk, flags);
         }
 
-        /// <summary>
-        /// Color del borde según el brillo medio de lo que se ve bajo la zona: la captura dentro de la selección
-        /// y la pantalla oscurecida fuera de ella.
-        /// </summary>
-        private Color EdgeColorUnder(Rectangle area) {
-            // Unos 20 × 20 puntos bastan, sea cual sea el tamaño (se repite con cada movimiento del ratón)
-            int stepX = Math.Max(4, area.Width / 20), stepY = Math.Max(4, area.Height / 20);
-            double total = 0;
-            int count = 0;
-            for (int y = area.Top; y < area.Bottom; y += stepY) {
-                for (int x = area.Left; x < area.Right; x += stepX) {
-                    if (x < 0 || y < 0 || x >= screenshot.Width || y >= screenshot.Height) continue;
-                    total += Ui.Luma((selection.Contains(x, y) ? screenshot : dimmed).GetPixel(x, y));
-                    count++;
-                }
+        /// <summary>Señala el píxel del centro de la lupa: un marco que se ve sobre cualquier color, y su fila y su columna.</summary>
+        private void DrawMagnifierMark(Graphics g, Color color) {
+            int zoom = MagnifierZoom, start = MagnifierSource / 2 * zoom, end = start + zoom, size = MagnifierSize;
+            using (var guide = new SolidBrush(Ui.Luma(color) > 140 ? Color.FromArgb(51, 0, 0, 0) : Color.FromArgb(61, 255, 255, 255))) {
+                g.FillRectangle(guide, 0, start, start, zoom);
+                g.FillRectangle(guide, end, start, size - end, zoom);
+                g.FillRectangle(guide, start, 0, zoom, start);
+                g.FillRectangle(guide, start, end, zoom, size - end);
             }
-            double luma = count > 0 ? total / count : 0;
-            return luma > 90 ? Color.FromArgb(150, 0, 0, 0) : GlassEdge;
+
+            // Blanco de 2 px entre dos filos oscuros, casi todo por fuera del píxel para no tapar su color
+            using var outline = new Pen(HandleOutline);
+            Ring(3, outline);
+            Ring(2, Pens.White);
+            Ring(1, Pens.White);
+            Ring(0, outline);
+
+            void Ring(int distance, Pen pen) =>
+                g.DrawRectangle(pen, start - distance, start - distance, zoom + distance * 2 - 1, zoom + distance * 2 - 1);
         }
 
         private Color PixelAt(Point p) =>
@@ -1096,7 +1097,7 @@ namespace Trazo {
 
         /// <param name="swatch">Si se indica, se muestra una muestra de ese color a la izquierda del texto.</param>
         private void ShowStatus(string? message, Color? swatch = null) {
-            Invalidate(statusRect);
+            Invalidate(Ui.ShadowBounds(statusRect, scale));
             status = message;
             statusSwatch = swatch;
             statusTimer.Stop();
@@ -1106,11 +1107,14 @@ namespace Trazo {
 
             Rectangle area = ScreenAreaFor(selection.IsEmpty ? new Rectangle(mouse, new Size(1, 1)) : selection);
             statusRect = cards.TopCenter(area, cards.MeasureMessage(message, swatch != null));
-            Invalidate(statusRect);
+            Invalidate(Ui.ShadowBounds(statusRect, scale));
             statusTimer.Start();
         }
 
-        private void DrawStatus(Graphics g) => cards.DrawMessage(g, statusRect, status!, statusSwatch, CardBack);
+        private void DrawStatus(Graphics g) {
+            DrawCard(g, statusRect, cards.MessageRadius);
+            cards.DrawMessage(g, statusRect, status!, statusSwatch);
+        }
 
         private void InvalidateShape(Shape s, Rectangle? before = null) {
             Rectangle r = s.Bounds;
@@ -1143,10 +1147,9 @@ namespace Trazo {
                 settings.ShowGuides = showGuides;
                 settingsChanged = true;
             }
-            guidesButton.Image?.Dispose();
-            guidesButton.Image = GuidesIcon();
+            guidesButton.Checked = showGuides;
             SetGuides(null, null);
-            ShowStatus(showGuides ? "Guías activadas · Alt: mover sin ajustar" : "Guías desactivadas");
+            ShowStatus(showGuides ? "Guías activadas. Alt: mover sin ajustar" : "Guías desactivadas");
         }
 
         /// <summary>Rectángulo con el que se alinea un elemento: su contorno sin el margen del trazo.</summary>
@@ -1281,16 +1284,19 @@ namespace Trazo {
             HideOcrPreview();
             ocrText = text;
             ocrRect = cards.TopCenter(ScreenAreaFor(selection), cards.MeasureOcr(text));
-            Invalidate(ocrRect);
+            Invalidate(Ui.ShadowBounds(ocrRect, scale));
         }
 
         private void HideOcrPreview() {
             if (ocrText == null) return;
             ocrText = null;
-            Invalidate(ocrRect);
+            Invalidate(Ui.ShadowBounds(ocrRect, scale));
         }
 
-        private void DrawOcrPreview(Graphics g) => cards.DrawOcr(g, ocrRect, ocrText!, "Esc para ocultar", CardBack);
+        private void DrawOcrPreview(Graphics g) {
+            DrawCard(g, ocrRect, cards.OcrRadius);
+            cards.DrawOcr(g, ocrRect, ocrText!, "Esc para ocultar");
+        }
 
         // ───────────────────────────── Ratón ─────────────────────────────
 
@@ -1547,8 +1553,8 @@ namespace Trazo {
             if (customizing) { CustomizeMouseMove(e); return; }
 
             if (ShowMagnifier) {
-                Invalidate(MagnifierRect(mouse));
-                Invalidate(MagnifierRect(e.Location));
+                Invalidate(MagnifierBounds(mouse));
+                Invalidate(MagnifierBounds(e.Location));
             }
             mouse = e.Location;
 
@@ -1668,7 +1674,6 @@ namespace Trazo {
                 InvalidateSelectionChange(selection, selection);
                 PositionToolbar();
                 ToolbarsVisible = true;
-                PlaceMoveHandle();
                 return;
             }
 
@@ -1702,7 +1707,6 @@ namespace Trazo {
             UpdateTextControls();
             PositionToolbar();
             ToolbarsVisible = true;
-            PlaceMoveHandle();
             Invalidate();
         }
 
@@ -1713,7 +1717,7 @@ namespace Trazo {
             Rectangle Decorated(Rectangle sel) {
                 if (sel.IsEmpty) return sel;
                 Rectangle d = Rectangle.Union(sel, SizeLabelRect(sel));
-                if (phase == Phase.Editing) d = Rectangle.Union(d, MoveHandleRect(sel, moveCorner, moveInside));
+                if (phase == Phase.Editing) d = Rectangle.Union(d, Ui.ShadowBounds(MoveHandleRect(sel, movePlace), scale));
                 // Incluye los tiradores, que sobresalen de la zona
                 int margin = HandleSize + 2;
                 d.Inflate(margin, margin);
@@ -1723,46 +1727,46 @@ namespace Trazo {
 
         // ───────────────────────────── Mover la zona ─────────────────────────────
 
-        private int MoveButtonSize => (int)Math.Round(22 * scale);
-
-        /// <summary>Botón de mover junto a una esquina de la zona: en diagonal por fuera o, si no cabe, por dentro.</summary>
-        private Rectangle MoveHandleRect(Rectangle sel, int corner, bool inside) {
-            int d = MoveButtonSize, gap = (int)Math.Round(8 * scale);
-            bool left = corner is 0 or 2, top = corner is 0 or 1;
-            int x = inside ? (left ? sel.X + gap : sel.Right - gap - d) : (left ? sel.X - gap - d : sel.Right + gap);
-            int y = inside ? (top ? sel.Y + gap : sel.Bottom - gap - d) : (top ? sel.Y - gap - d : sel.Bottom + gap);
-            return new Rectangle(x, y, d, d);
+        /// <summary>Asa de mover: centrada en un lado de la zona, por fuera o por dentro, sin salirse de la pantalla.</summary>
+        private Rectangle MoveHandleRect(Rectangle sel, MovePlace place) {
+            var size = new Size(S(56), S(20));
+            int gap = S(8);
+            int x = place switch {
+                MovePlace.Right => sel.Right + gap,
+                MovePlace.Left => sel.X - gap - size.Width,
+                _ => sel.X + (sel.Width - size.Width) / 2,
+            };
+            int y = place switch {
+                MovePlace.Above => sel.Y - gap - size.Height,
+                MovePlace.Below => sel.Bottom + gap,
+                MovePlace.InsideTop => sel.Y + gap,
+                MovePlace.InsideBottom => sel.Bottom - gap - size.Height,
+                _ => sel.Y + (sel.Height - size.Height) / 2,
+            };
+            // Solo se corrige a lo largo de su lado: a lo ancho, acercarla la metería en la zona
+            Rectangle area = ScreenAreaFor(sel);
+            if (place is MovePlace.Right or MovePlace.Left) y = MathUtil.Clamp(y, area.Top, area.Bottom - size.Height);
+            else x = MathUtil.Clamp(x, area.Left, area.Right - size.Width);
+            return new Rectangle(new Point(x, y), size);
         }
 
-        private Rectangle MoveHandleBounds {
-            get {
-                Rectangle r = MoveHandleRect(selection, moveCorner, moveInside);
-                r.Inflate(2, 2);
-                return r;
-            }
-        }
+        /// <summary>Lo que ocupa el asa con su sombra.</summary>
+        private Rectangle MoveHandleBounds => Ui.ShadowBounds(MoveHandleRect(selection, movePlace), scale);
 
         /// <summary>
-        /// Elige la esquina más visible para el botón de mover: la primera (arriba a la izquierda, arriba a la derecha,
-        /// abajo a la izquierda, abajo a la derecha) donde quepa en la pantalla sin tapar la barra de herramientas.
-        /// Si por fuera no cabe en ninguna (la zona ocupa casi toda la pantalla), va por dentro.
+        /// Elige el sitio del asa: el primero donde quepa en la pantalla sin tocar las barras. Por dentro tapa la captura,
+        /// así que antes se prueban los cuatro lados.
         /// </summary>
         private void PlaceMoveHandle() {
             Invalidate(MoveHandleBounds);
             Rectangle area = ScreenAreaFor(selection);
-            Rectangle bar = Rectangle.Union(toolbar.Bounds, guidesBar.Bounds);
-            bar.Inflate(4, 4);
-            (moveCorner, moveInside) = (0, true);
-            bool found = false;
-            foreach (bool inside in new[] { false, true }) {
-                for (int corner = 0; corner < 4 && !found; corner++) {
-                    Rectangle r = MoveHandleRect(selection, corner, inside);
-                    if (!area.Contains(r) || r.IntersectsWith(bar)) continue;
-                    (moveCorner, moveInside) = (corner, inside);
-                    found = true;
-                }
-                if (found) break;
+            Rectangle bar = Rectangle.Inflate(Rectangle.Union(toolbar.Bounds, guidesBar.Bounds), 4, 4);
+            bool Fits(MovePlace place) {
+                Rectangle r = MoveHandleRect(selection, place);
+                return area.Contains(r) && !r.IntersectsWith(bar);
             }
+            var places = (MovePlace[])Enum.GetValues(typeof(MovePlace));
+            movePlace = places.Where(Fits).DefaultIfEmpty(MovePlace.InsideTop).First();
             moveHover = false;
             Invalidate(MoveHandleBounds);
         }
@@ -1771,16 +1775,33 @@ namespace Trazo {
 
         private bool OnMoveHandle(Point p) {
             if (!ShowMoveHandle || movingSelection) return false;
-            Rectangle r = MoveHandleRect(selection, moveCorner, moveInside);
-            float cx = r.X + r.Width / 2f, cy = r.Y + r.Height / 2f, reach = r.Width / 2f + 2;
-            return (p.X - cx) * (p.X - cx) + (p.Y - cy) * (p.Y - cy) <= reach * reach;
+            // Con un poco de margen: es baja, y hasta el borde de la zona queda sitio
+            return Rectangle.Inflate(MoveHandleRect(selection, movePlace), S(3), S(3)).Contains(p);
         }
 
-        /// <summary>Círculo con el mismo cristal oscuro que la barra de herramientas y el icono de mover.</summary>
+        /// <summary>Pastilla con dos filas de puntos, como el asa de una ventana, del color y con la sombra de las barras.</summary>
         private void DrawMoveHandle(Graphics g) {
             if (!ShowMoveHandle) return;
-            Icons.DrawMoveButton(g, MoveHandleRect(selection, moveCorner, moveInside), scale,
-                highlight: movingSelection ? 70 : moveHover ? 40 : 0, GlassEdge);
+            Rectangle r = MoveHandleRect(selection, movePlace);
+            float radius = r.Height / 2f;
+            Ui.DrawShadow(g, r, radius, scale);
+
+            GraphicsState state = g.Save();
+            g.SmoothingMode = SmoothingMode.AntiAlias;
+            // Las coordenadas son los bordes de los píxeles: la pastilla ocupa exactamente su rectángulo
+            g.PixelOffsetMode = PixelOffsetMode.Half;
+            using (GraphicsPath pill = Ui.RoundedRect(r, radius))
+            using (var back = new SolidBrush(SettingsForm.DarkButton.FaceColor(primary: false, moveHover, movingSelection, rest: CardStyle.Back))) {
+                g.FillPath(back, pill);
+            }
+            float step = 6 * scale, dot = 3 * scale, cx = r.X + r.Width / 2f, cy = r.Y + r.Height / 2f;
+            using var ink = new SolidBrush(Icons.LightInk);
+            for (int column = -2; column <= 2; column++) {
+                foreach (float row in new[] { -0.5f, 0.5f }) {
+                    g.FillEllipse(ink, cx + column * step - dot / 2, cy + row * step - dot / 2, dot, dot);
+                }
+            }
+            g.Restore(state);
         }
 
         /// <summary>La zona desplazada sin cambiar de tamaño y sin salirse de la pantalla.</summary>
@@ -1813,11 +1834,12 @@ namespace Trazo {
         }
 
         /// <summary>
-        /// Tiradores de la zona: escuadras en las esquinas (siguiendo su curva), finas y blancas sobre una sombra suave
-        /// para que se vean también sobre fondos claros. Se acortan en zonas pequeñas. Los lados se arrastran desde el borde.
+        /// Tiradores de la zona: escuadras en las esquinas (siguiendo su curva) y una barrita en el centro de cada lado,
+        /// finas y blancas con un contorno oscuro para que se vean también sobre fondos claros. En zonas pequeñas las
+        /// escuadras se acortan y las barritas que no caben se quitan; los lados se arrastran igual desde el borde.
         /// </summary>
         private void DrawSelectionHandles(Graphics g) {
-            var r = new RectangleF(selection.X + 0.5f, selection.Y + 0.5f, selection.Width - 1, selection.Height - 1);
+            var r = new RectangleF(selection.X, selection.Y, selection.Width - 1, selection.Height - 1);
             float length = Math.Min(16 * scale, Math.Min(r.Width, r.Height) / 4);
             float radius = Math.Min(SelectionRadius, length / 2), d = radius * 2;
 
@@ -1834,11 +1856,19 @@ namespace Trazo {
             Corner(r.Right, r.Bottom, -1, -1, 0);
             Corner(r.Left, r.Bottom, 1, -1, 180);
 
+            void Bar(float x1, float y1, float x2, float y2) {
+                path.StartFigure();
+                path.AddLine(x1, y1, x2, y2);
+            }
+            float half = 10 * scale, room = 80 * scale, cx = r.X + r.Width / 2, cy = r.Y + r.Height / 2;
+            if (r.Width >= room) foreach (float y in new[] { r.Top, r.Bottom }) Bar(cx - half, y, cx + half, y);
+            if (r.Height >= room) foreach (float x in new[] { r.Left, r.Right }) Bar(x, cy - half, x, cy + half);
+
             g.SmoothingMode = SmoothingMode.AntiAlias;
             float width = 3 * scale;
-            using var shadow = new Pen(Color.FromArgb(65, 0, 0, 0), width + 2) { StartCap = LineCap.Round, EndCap = LineCap.Round, LineJoin = LineJoin.Round };
-            using var bar = new Pen(Color.FromArgb(235, 255, 255, 255), width) { StartCap = LineCap.Round, EndCap = LineCap.Round, LineJoin = LineJoin.Round };
-            g.DrawPath(shadow, path);
+            using var outline = new Pen(HandleOutline, width + 2) { StartCap = LineCap.Round, EndCap = LineCap.Round, LineJoin = LineJoin.Round };
+            using var bar = new Pen(Color.White, width) { StartCap = LineCap.Round, EndCap = LineCap.Round, LineJoin = LineJoin.Round };
+            g.DrawPath(outline, path);
             g.DrawPath(bar, path);
         }
 
@@ -1871,75 +1901,30 @@ namespace Trazo {
         private static bool IsCorner(Edge edge) => edge is (Edge.Left | Edge.Top) or (Edge.Right | Edge.Top) or (Edge.Right | Edge.Bottom) or (Edge.Left | Edge.Bottom);
 
         /// <summary>
-        /// Línea discontinua blanca de 1 px con las esquinas curvas, como la zona, que avanza despacio
-        /// (<see cref="FrameDashOffset"/>). Debajo, el mismo patrón más ancho y casi transparente hace de sombra
-        /// suave: la separa de fondos claros sin dibujar un segundo borde.
+        /// Línea continua blanca de 1 px con las esquinas curvas, como la zona, entre dos oscuras: sobre fondos claros se
+        /// ven ellas y sobre los oscuros, la blanca.
         /// </summary>
         private void DrawSelectedFrame(Graphics g, Rectangle frame) {
             g.SmoothingMode = SmoothingMode.AntiAlias;
-            // Medio píxel hacia dentro: la línea de 1 px cae justo sobre los píxeles y no se emborrona
-            var r = new RectangleF(frame.X + 0.5f, frame.Y + 0.5f, frame.Width - 1, frame.Height - 1);
-            using GraphicsPath path = Ui.RoundedRect(r, S(4));
-            foreach ((float width, int alpha) in new[] { (4f, 28), (2.5f, 60) }) {
-                using Pen shadow = FrameDashPen(Color.FromArgb(alpha, 0, 0, 0), width);
-                g.DrawPath(shadow, path);
-            }
-            using Pen line = FrameDashPen(Color.White, 1);
+            // En coordenadas enteras, la línea de 1 px cae justo sobre los píxeles y no se emborrona
+            using GraphicsPath path = Ui.RoundedRect(new Rectangle(frame.X, frame.Y, frame.Width - 1, frame.Height - 1), S(4));
+            using (var outline = new Pen(HandleOutline, 3)) g.DrawPath(outline, path);
+            using var line = new Pen(Color.White, 1);
             g.DrawPath(line, path);
         }
 
-        /// <summary>Lápiz del patrón del marco; GDI+ mide el patrón y su desplazamiento en múltiplos del grosor.</summary>
-        private Pen FrameDashPen(Color color, float width) => new(color, width) {
-            DashPattern = new[] { FrameDash / width, FrameGap / width },
-            DashOffset = FrameDashOffset / width,
-        };
+        /// <summary>Contorno de lo que se pinta en blanco sobre la captura (marco, tiradores y escuadras), para que se vea también sobre fondos claros.</summary>
+        private static readonly Color HandleOutline = Color.FromArgb(150, 0, 0, 0);
 
-        private float FrameDash => S(4);
-        private float FrameGap => S(3);
-
-        // La línea del marco avanza despacio mientras hay algo seleccionado; solo se repinta el marco
-        private const float FrameDashSpeed = 8;   // píxeles por segundo, al 100 %
-        // Unos 15 pasos por segundo: a esta velocidad cada uno avanza medio píxel y se sigue viendo fluido
-        private readonly System.Windows.Forms.Timer frameDashTimer = new() { Interval = 66 };
-        private readonly System.Diagnostics.Stopwatch frameDashClock = System.Diagnostics.Stopwatch.StartNew();
-
-        /// <summary>Desplazamiento del patrón ahora mismo; negativo para que avance en el sentido de las agujas del reloj.</summary>
-        private float FrameDashOffset =>
-            -(float)(frameDashClock.Elapsed.TotalSeconds * FrameDashSpeed * scale % (FrameDash + FrameGap));
-
-        /// <summary>
-        /// En cada paso se repintan solo las cuatro franjas del marco, una a una: juntas, Windows pediría repintar
-        /// todo el rectángulo que abarcan (la figura entera). Sin marco que mover, el temporizador se para.
-        /// </summary>
-        private void AdvanceFrameDash() {
-            if (SelectedFrame(HandleTarget) is not Rectangle frame) {
-                frameDashTimer.Stop();
-                return;
-            }
-            int band = 3;   // la sombra más ancha sobresale 2 px de la línea
-            Rectangle o = Rectangle.Inflate(frame, band, band);
-            foreach (Rectangle strip in new[] {
-                new Rectangle(o.X, o.Y, o.Width, 2 * band), new Rectangle(o.X, o.Bottom - 2 * band, o.Width, 2 * band),
-                new Rectangle(o.X, o.Y + 2 * band, 2 * band, o.Height - 4 * band), new Rectangle(o.Right - 2 * band, o.Y + 2 * band, 2 * band, o.Height - 4 * band),
-            }) {
-                Invalidate(strip);
-                Update();
-            }
-        }
-
-        /// <summary>Tiradores: cuadraditos blancos con el canto redondeado y una sombra suave, iguales en todos los elementos.</summary>
+        /// <summary>Tiradores: cuadraditos blancos con el canto redondeado y un contorno oscuro, iguales en todos los elementos.</summary>
         private void DrawHandleSquares(Graphics g, IEnumerable<Point> points) {
             g.SmoothingMode = SmoothingMode.AntiAlias;
-            float size = S(6), radius = 1.5f * scale;
+            float size = HandleSize, radius = 1.5f * scale;
             using var fill = new SolidBrush(Color.White);
-            using var shadow = new SolidBrush(Color.FromArgb(45, 0, 0, 0));
+            using var outline = new SolidBrush(HandleOutline);
             foreach (Point c in points) {
                 var square = new RectangleF(c.X - size / 2, c.Y - size / 2, size, size);
-                // Dos capas cada vez más anchas: la sombra se difumina hacia fuera
-                for (int i = 2; i >= 1; i--) {
-                    using GraphicsPath halo = Ui.RoundedRect(RectangleF.Inflate(square, i, i), radius + i);
-                    g.FillPath(shadow, halo);
-                }
+                using (GraphicsPath around = Ui.RoundedRect(RectangleF.Inflate(square, 1, 1), radius + 1)) g.FillPath(outline, around);
                 using GraphicsPath body = Ui.RoundedRect(square, radius);
                 g.FillPath(fill, body);
             }
@@ -1952,8 +1937,6 @@ namespace Trazo {
         private void DrawShapeHandles(Graphics g, Shape? shape) {
             if (shape != null && SelectedFrame(shape) is Rectangle frame) {
                 DrawSelectedFrame(g, frame);
-                // Hay un marco a la vista: que siga avanzando (se para solo cuando deja de haberlo)
-                if (!frameDashTimer.Enabled) frameDashTimer.Start();
                 DrawHandleSquares(g, FrameHandles(shape, frame).Select(h => h.point));
             } else if (shape is SegmentShape segment) {
                 DrawHandleSquares(g, new[] { segment.Start, segment.End });
