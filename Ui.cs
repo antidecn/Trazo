@@ -279,7 +279,7 @@ namespace Trazo {
             var titleRect = new Rectangle(r.X + Pad, r.Y + Pad, r.Width - Pad * 2, TitleHeight);
             int iconSize = Px(16);
             using (Bitmap check = Icons.Create(IconKind.Check, iconSize, OkGreen)) {
-                g.DrawImage(check, titleRect.X, titleRect.Y + (title.Height - iconSize) / 2, iconSize, iconSize);
+                g.DrawImage(check, titleRect.X, titleRect.Y + (titleRect.Height - iconSize) / 2, iconSize, iconSize);
             }
             Rectangle titleText = Rectangle.FromLTRB(titleRect.X + iconSize + Px(4), titleRect.Y, titleRect.Right, titleRect.Bottom);
             TextRenderer.DrawText(g, "Texto copiado al portapapeles", title, titleText, Color.White, TextFormatFlags.Left | TextFormatFlags.Top);
